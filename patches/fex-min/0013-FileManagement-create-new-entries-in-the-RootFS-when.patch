@@ -1,0 +1,44 @@
+From fad39205ec9b3873e9692c4b0174b9ceb72ec9b1 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Tue, 24 Nov 2026 16:10:11 +0530
+Subject: [PATCH 13/14] FileManagement: create new entries in the RootFS when
+ the host directory is not writable
+
+Android 15 has a host /tmp owned by the shell user; guest creates there
+got EACCES for the app user.
+
+From 972d50453.
+---
+ .../LinuxSyscalls/FileManagement.cpp             | 16 ++++++++++++++--
+ 1 file changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
+index 1b874e4d5..bbef8e5f0 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
+@@ -1379,8 +1379,20 @@ bool FileManager::RedirectRootFSOnly(const char* GuestPath, bool TargetIsDir, ch
+   }
+ 
+   struct stat Buffer {};
+-  if (::stat(Dir, &Buffer) == 0 || (errno != ENOENT && errno != ENOTDIR)) {
+-    return false; // The host has it (or fails for another reason): unchanged behavior.
++  if (::stat(Dir, &Buffer) == 0) {
++    // The host has it: unchanged behavior, unless this is a new entry in a directory that this process cannot
++    // write to on the host and can write to in the RootFS (Android 15 has a /tmp that belongs to the shell user).
++    if (TargetIsDir || ::access(Dir, W_OK | X_OK) == 0 || errno != EACCES) {
++      return false;
++    }
++    if (::lstat(GuestPath, &Buffer) == 0 || errno != ENOENT) {
++      return false;
++    }
++    if (faccessat(RootFSFD, Dir + 1, W_OK | X_OK, 0) != 0) {
++      return false;
++    }
++  } else if (errno != ENOENT && errno != ENOTDIR) {
++    return false; // The host lookup fails for another reason: unchanged behavior.
+   }
+   if (fstatat(RootFSFD, Dir + 1, &Buffer, 0) != 0 || !S_ISDIR(Buffer.st_mode)) {
+     return false;
+-- 
+2.43.0
+

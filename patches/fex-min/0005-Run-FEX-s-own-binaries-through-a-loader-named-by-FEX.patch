@@ -1,0 +1,561 @@
+From 5a80c13c12ababc7e9c3b52b436eab4e15b31436 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Mon, 23 Nov 2026 12:14:31 +0530
+Subject: [PATCH 05/14] Run FEX's own binaries through a loader named by
+ FEX_EXECPREFIX
+
+FEX on Android is started as "<loader> <fex>/FEX"; FEX_EXECPREFIX holds
+that invocation so guest execs FEX handles, FEXServer starts and the
+ptrace state lookup go through it, and the guest sees /proc/<pid>/exe,
+cmdline and comm without the loader.
+
+From 9af1438af.
+---
+ Source/Common/ExecPrefix.h                    | 89 +++++++++++++++++++
+ Source/Common/FEXServerClient.cpp             | 11 ++-
+ Source/Tools/CommonTools/PortabilityInfo.h    |  6 ++
+ .../Tools/FEXInterpreter/FEXInterpreter.cpp   | 15 ++++
+ .../EmulatedFiles/EmulatedFiles.cpp           | 67 ++++++++++++++
+ .../LinuxSyscalls/FileManagement.cpp          | 33 ++++++-
+ .../LinuxSyscalls/PtraceEmu.cpp               | 65 ++++++++++++++
+ .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp | 40 ++++++++-
+ 8 files changed, 321 insertions(+), 5 deletions(-)
+ create mode 100644 Source/Common/ExecPrefix.h
+
+diff --git a/Source/Common/ExecPrefix.h b/Source/Common/ExecPrefix.h
+new file mode 100644
+index 000000000..cb1247409
+--- /dev/null
++++ b/Source/Common/ExecPrefix.h
+@@ -0,0 +1,89 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++
++#include <FEXCore/fextl/string.h>
++#include <FEXCore/fextl/vector.h>
++
++#include <stdlib.h>
++#include <string.h>
++
++// FEX_EXECPREFIX: how FEX executes its own binaries when they cannot be exec'd directly (an Android app may only
++// exec files from its APK's native library directory, so it starts FEX through a dynamic loader placed there).
++//
++// Syntax: the loader invocation that runs the FEX binary, as a list of words, the last word being the FEX binary:
++//   FEX_EXECPREFIX="/path/ld-linux-aarch64.so.1 --library-path /path/fex/lib /path/fex/bin/FEX"
++// Words are separated by spaces. If the first character is one of ':', ';', '|' or ',', that character separates the
++// words instead and the leading one is dropped, for paths that contain spaces:
++//   FEX_EXECPREFIX="|/a b/ld.so|--library-path|/a b/lib|/a b/bin/FEX"
++// Empty words are ignored. At least two words are needed (the loader and the FEX binary); anything else counts as
++// unset.
++//
++// When set:
++//   - a guest execve that FEX handles itself runs  <prefix words> <FEX's own options> <guest program> <guest args>
++//     instead of exec'ing /proc/self/exe;
++//   - FEXServer is started as  <prefix words without the last> <dir of the last word>/FEXServer <args>;
++//   - FEX takes its own path from the last word (/proc/self/exe names the loader).
++// When unset, nothing changes.
++// A guest execve whose environment lacks FEX_EXECPREFIX (a program that runs its child with a sanitized environment)
++// still reaches the next FEX with it: FEX adds FEX_EXECPREFIX and FEX_EXECPREFIX_ADDED=1 to the exec, and the new FEX
++// removes both before the guest program sees its environment. FEX_EXECPREFIX_SELFEXEC=1 (also removed) marks a FEX
++// started by FEX, so its task name is "exe" as after an exec of /proc/self/exe. The guest's /proc/<pid>/cmdline of a
++// FEX process starts at the FEX binary, and readlink of /proc/<pid>/exe gives the FEX binary, as without the loader.
++namespace FEX::ExecPrefix {
++// The variable as read at the first call (FEX may remove it from its environment afterwards).
++inline const fextl::string& Raw() {
++  static const fextl::string Value = [] {
++    const char* Env = getenv("FEX_EXECPREFIX");
++    return Env ? fextl::string(Env) : fextl::string();
++  }();
++  return Value;
++}
++
++inline const fextl::vector<fextl::string>& Words() {
++  static const fextl::vector<fextl::string> Parsed = [] {
++    fextl::vector<fextl::string> Out;
++    const char* Env = Raw().c_str();
++    if (!*Env) {
++      return Out;
++    }
++    char Sep = ' ';
++    if (strchr(":;|,", Env[0])) {
++      Sep = Env[0];
++      ++Env;
++    }
++    const char* Start = Env;
++    for (const char* P = Env;; ++P) {
++      if (*P == Sep || *P == 0) {
++        if (P > Start) {
++          Out.emplace_back(Start, P - Start);
++        }
++        if (*P == 0) {
++          break;
++        }
++        Start = P + 1;
++      }
++    }
++    if (Out.size() < 2) {
++      Out.clear();
++    }
++    return Out;
++  }();
++  return Parsed;
++}
++
++inline bool Enabled() {
++  return !Words().empty();
++}
++
++// The FEX binary (the last word), or empty when unset.
++inline const fextl::string& FEXBinary() {
++  static const fextl::string Empty;
++  return Enabled() ? Words().back() : Empty;
++}
++
++// The loader (the first word), or empty when unset.
++inline const fextl::string& Loader() {
++  static const fextl::string Empty;
++  return Enabled() ? Words().front() : Empty;
++}
++} // namespace FEX::ExecPrefix
+diff --git a/Source/Common/FEXServerClient.cpp b/Source/Common/FEXServerClient.cpp
+index 068032378..ed61445f3 100644
+--- a/Source/Common/FEXServerClient.cpp
++++ b/Source/Common/FEXServerClient.cpp
+@@ -3,6 +3,7 @@
+ #include "Common/Config.h"
+ #include "FDUtils.h"
+ #include "Common/FEXServerClient.h"
++#include "Common/ExecPrefix.h"
+ 
+ #include <FEXCore/Utils/CompilerDefs.h>
+ #include <FEXCore/Utils/FileLoading.h>
+@@ -297,11 +298,17 @@ int StartServer(std::string_view InterpreterPath, int watch_fd) {
+     // Child
+     close(fds[0]); // Close read end of pipe
+ 
+-    const char* argv[6];
++    // Started through a loader (FEX_EXECPREFIX): the loader words without the FEX binary, then FEXServer.
++    const auto& Prefix = FEX::ExecPrefix::Words();
++    const size_t PrefixCount = Prefix.empty() ? 0 : Prefix.size() - 1;
++    fextl::vector<const char*> argv(PrefixCount + 6, nullptr);
+ 
+     auto pipe_string = fextl::fmt::format("{}", fds[1]);
+     auto watch_fd_string = fextl::fmt::format("{}", watch_fd);
+     size_t arg_count {};
++    for (size_t i = 0; i < PrefixCount; ++i) {
++      argv[arg_count++] = Prefix[i].c_str();
++    }
+     argv[arg_count++] = FEXServerPath.c_str();
+     argv[arg_count++] = "--wait_pipe";
+     argv[arg_count++] = pipe_string.c_str();
+@@ -313,7 +320,7 @@ int StartServer(std::string_view InterpreterPath, int watch_fd) {
+ 
+     argv[arg_count++] = nullptr;
+ 
+-    if (execvp(argv[0], (char* const*)argv) == -1) {
++    if (execvp(argv[0], (char* const*)argv.data()) == -1) {
+       // Let the parent know that we couldn't execute for some reason
+       uint64_t error {1};
+       write(fds[1], &error, sizeof(error));
+diff --git a/Source/Tools/CommonTools/PortabilityInfo.h b/Source/Tools/CommonTools/PortabilityInfo.h
+index 5e338174f..9bd500b8d 100644
+--- a/Source/Tools/CommonTools/PortabilityInfo.h
++++ b/Source/Tools/CommonTools/PortabilityInfo.h
+@@ -3,11 +3,17 @@
+ #include <limits.h>
+ 
+ #include "Common/Config.h"
++#include "Common/ExecPrefix.h"
+ 
+ namespace FEX {
+ static inline std::optional<fextl::string> GetSelfPath() {
+   // Read the FEX path from `/proc/self/exe` which is always a symlink to the absolute path of the executable running.
+   // This way we can get the parent path that the application is executing from.
++  // Started through a loader (FEX_EXECPREFIX): /proc/self/exe names the loader, the FEX binary is the last word.
++  if (FEX::ExecPrefix::Enabled()) {
++    const auto& Bin = FEX::ExecPrefix::FEXBinary();
++    return Bin.substr(0, Bin.find_last_of('/') + 1);
++  }
+   char SelfPath[PATH_MAX];
+   auto Result = readlink("/proc/self/exe", SelfPath, PATH_MAX);
+   if (Result == -1) {
+diff --git a/Source/Tools/FEXInterpreter/FEXInterpreter.cpp b/Source/Tools/FEXInterpreter/FEXInterpreter.cpp
+index fc2a39d82..12228384c 100644
+--- a/Source/Tools/FEXInterpreter/FEXInterpreter.cpp
++++ b/Source/Tools/FEXInterpreter/FEXInterpreter.cpp
+@@ -13,6 +13,7 @@ $end_info$
+ #include "Common/Linux/LinuxVersion.h"
+ #include "Common/Linux/SBRKAllocations.h"
+ #include "PortabilityInfo.h"
++#include "Common/ExecPrefix.h"
+ #include "ELFCodeLoader.h"
+ #include "VDSO_Emulation.h"
+ #include "LinuxSyscalls/GdbServer.h"
+@@ -387,6 +388,20 @@ int main(int argc, char** argv, char** const envp) {
+   auto SBRKPointer = FEX::SBRKAllocations::DisableSBRKAllocations();
+   FEXCore::Allocator::GLIBCScopedFault GLIBFaultScope;
+ 
++  FEX::ExecPrefix::Words(); // Read the prefix before a FEX-added copy leaves the environment.
++  const bool PrefixSelfExec = getenv("FEX_EXECPREFIX_SELFEXEC") != nullptr;
++  unsetenv("FEX_EXECPREFIX_SELFEXEC");
++  if (getenv("FEX_EXECPREFIX_ADDED")) {
++    unsetenv("FEX_EXECPREFIX");
++    unsetenv("FEX_EXECPREFIX_ADDED");
++  }
++  if (FEX::ExecPrefix::Enabled()) {
++    // Started through a loader: the kernel named the task after the loader. Use the name an exec without the loader
++    // gives: "exe" when FEX re-exec'd itself through /proc/self/exe, the FEX binary's name otherwise.
++    const auto& Bin = FEX::ExecPrefix::FEXBinary();
++    const auto Base = PrefixSelfExec ? fextl::string("exe") : Bin.substr(Bin.find_last_of('/') + 1);
++    prctl(PR_SET_NAME, Base.c_str(), 0, 0, 0);
++  }
+   const bool ExecutedWithFD = getauxval(AT_EXECFD) != 0;
+   const auto PortableInfo = FEX::ReadPortabilityInformation();
+   const bool InterpreterInstalled = QueryInterpreterInstalled(ExecutedWithFD, PortableInfo);
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
+index 5509f5b34..d329da333 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
+@@ -14,6 +14,7 @@ $end_info$
+ #include "LinuxSyscalls/PtraceEmu.h"
+ #include "LinuxSyscalls/Syscalls.h"
+ #include "LinuxSyscalls/EmulatedFiles/EmulatedFiles.h"
++#include "Common/ExecPrefix.h"
+ 
+ #include <FEXCore/Config/Config.h>
+ #include <FEXCore/Core/Context.h>
+@@ -670,6 +671,69 @@ static pid_t ThreadGroupOf(pid_t Id) {
+   return Tag ? static_cast<pid_t>(strtol(Tag + 6, nullptr, 10)) : Id;
+ }
+ 
++// "/proc/<pid>/cmdline" or "/proc/<pid>/task/<tid>/cmdline" (numeric form, see ProcMapsPathPid).
++static bool IsProcCmdlinePath(const char* Path) {
++  if (strncmp(Path, "/proc/", 6) != 0 || !isdigit(Path[6])) {
++    return false;
++  }
++  const char* P = Path + 6;
++  while (isdigit(*P)) {
++    ++P;
++  }
++  if (strncmp(P, "/task/", 6) == 0) {
++    P += 6;
++    if (!isdigit(*P)) {
++      return false;
++    }
++    while (isdigit(*P)) {
++      ++P;
++    }
++  }
++  return strcmp(P, "/cmdline") == 0;
++}
++
++// Started through a loader (FEX_EXECPREFIX): a FEX process's command line begins with the loader words. Present it as
++// when FEX is exec'd directly, from the FEX binary on. Any other command line is passed through unchanged.
++static int32_t ProcCmdlineWithoutLoader(const char* pathname, int flags) {
++  const auto& Words = FEX::ExecPrefix::Words();
++  const int HostFD = ::open(pathname, O_RDONLY | O_CLOEXEC);
++  if (HostFD < 0) {
++    return -1;
++  }
++  fextl::string Data;
++  char Buf[4096];
++  for (;;) {
++    const ssize_t N = ::read(HostFD, Buf, sizeof(Buf));
++    if (N <= 0) {
++      break;
++    }
++    Data.append(Buf, N);
++  }
++  ::close(HostFD);
++
++  size_t Skip = 0;
++  for (size_t i = 0; i + 1 < Words.size(); ++i) {
++    const auto& W = Words[i];
++    if (Data.size() < Skip + W.size() + 1 || Data.compare(Skip, W.size(), W) != 0 || Data[Skip + W.size()] != 0) {
++      Skip = 0;
++      break;
++    }
++    Skip += W.size() + 1;
++  }
++  if (Skip == 0) {
++    return -1; // Not started through the loader: open the host file as usual.
++  }
++
++  const int FD = GenTmpFD(pathname, flags);
++  if (FD < 0) {
++    return -1;
++  }
++  [[maybe_unused]] auto Written = ::write(FD, Data.data() + Skip, Data.size() - Skip);
++  lseek(FD, 0, SEEK_SET);
++  SealTmpFD(FD);
++  return FD;
++}
++
+ int32_t EmulatedFDManager::Open(const char* pathname, int flags, uint32_t mode) {
+   auto Creator = FDReadCreators.end();
+   if (pathname) {
+@@ -680,6 +744,9 @@ int32_t EmulatedFDManager::Open(const char* pathname, int flags, uint32_t mode)
+     if (pathname && FEX::HLE::GuestMaps::Mode() != FEX::HLE::GuestMaps::FilterMode::None && ProcMapsPathPid(pathname)) {
+       return ProcMaps(CTX, AT_FDCWD, pathname, flags, mode);
+     }
++    if (pathname && FEX::ExecPrefix::Enabled() && IsProcCmdlinePath(pathname)) {
++      return ProcCmdlineWithoutLoader(pathname, flags);
++    }
+     return -1;
+   }
+ 
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
+index 2f2dd810a..1b874e4d5 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
+@@ -12,6 +12,7 @@ $end_info$
+ 
+ #include "FEXCore/Config/Config.h"
+ #include "LinuxSyscalls/FileManagement.h"
++#include "Common/ExecPrefix.h"
+ #include "LinuxSyscalls/EmulatedFiles/EmulatedFiles.h"
+ #include "LinuxSyscalls/PtraceEmu.h"
+ #include "LinuxSyscalls/Syscalls.h"
+@@ -824,6 +825,34 @@ static std::optional<uint64_t> ReadlinkTraceeExe(const char* Path, char* Buf, si
+   return Len;
+ }
+ 
++namespace {
++// Started through a loader (FEX_EXECPREFIX): /proc/<pid>/exe of a FEX process names the loader. Report the FEX
++// binary instead, as when FEX is exec'd directly.
++ssize_t ReplaceLoaderLink(char* buf, ssize_t Result, size_t bufsiz) {
++  if (Result <= 0 || !FEX::ExecPrefix::Enabled()) {
++    return Result;
++  }
++  static const fextl::string LoaderReal = [] {
++    char Tmp[PATH_MAX];
++    return realpath(FEX::ExecPrefix::Loader().c_str(), Tmp) ? fextl::string(Tmp) : FEX::ExecPrefix::Loader();
++  }();
++  static const fextl::string FEXReal = [] {
++    char Tmp[PATH_MAX];
++    return realpath(FEX::ExecPrefix::FEXBinary().c_str(), Tmp) ? fextl::string(Tmp) : FEX::ExecPrefix::FEXBinary();
++  }();
++  char Link[PATH_MAX];
++  if (static_cast<size_t>(Result) != LoaderReal.size() ||
++      FaultSafeUserMemAccess::CopyFromUser(Link, buf, Result) != 0 || memcmp(Link, LoaderReal.data(), Result) != 0) {
++    return Result;
++  }
++  const size_t Len = std::min(bufsiz, FEXReal.size());
++  if (FaultSafeUserMemAccess::CopyToUser(buf, FEXReal.c_str(), Len) != 0) {
++    return Result;
++  }
++  return Len;
++}
++} // namespace
++
+ uint64_t FileManager::Readlink(const char* pathname, char* buf, size_t bufsiz) {
+   // calculate the non-self link to exe
+   // Some executables do getpid, stat("/proc/$pid/exe")
+@@ -862,7 +891,7 @@ uint64_t FileManager::Readlink(const char* pathname, char* buf, size_t bufsiz) {
+   }
+ 
+   // We might have read a /proc/self/fd/* link. If so, strip the RootFS prefix from it.
+-  return StripRootFSPrefix(buf, Result, true);
++  return ReplaceLoaderLink(buf, StripRootFSPrefix(buf, Result, true), bufsiz);
+ }
+ 
+ uint64_t FileManager::Chmod(const char* pathname, mode_t mode) {
+@@ -952,7 +981,7 @@ uint64_t FileManager::Readlinkat(int dirfd, const char* pathname, char* buf, siz
+   }
+ 
+   // We might have read a /proc/self/fd/* link. If so, strip the RootFS prefix from it.
+-  return StripRootFSPrefix(buf, Result, true);
++  return ReplaceLoaderLink(buf, StripRootFSPrefix(buf, Result, true), bufsiz);
+ }
+ 
+ uint64_t FileManager::Openat([[maybe_unused]] int dirfs, const char* pathname, int flags, uint32_t mode) {
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
+index 3afed76a6..64d895971 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
+@@ -7,6 +7,7 @@ $end_info$
+ */
+ 
+ #include "LinuxSyscalls/PtraceEmu.h"
++#include "Common/ExecPrefix.h"
+ #include "LinuxSyscalls/Sidecar.h"
+ #include "LinuxSyscalls/Syscalls.h"
+ 
+@@ -319,10 +320,19 @@ namespace {
+   std::mutex RemotesLock;
+   std::unordered_map<pid_t, Remote> Remotes;
+   std::unordered_map<pid_t, std::string> ExePaths; // guest exe path of tracees that already exec()ed
++  // A tracee started through a loader (FEX_EXECPREFIX) that has just exec()ed: the kernel mapped only the loader, and
++  // the FEX image with its state block appears once the loader has mapped it. Until then a PTRACE_CONT/PTRACE_SYSCALL
++  // cannot reach the state block, so the tracee is stepped through its host syscalls (hidden from the tracer) until
++  // the block is reachable, then gets the request. Value: the SyscallStops the tracer asked for.
++  std::unordered_map<pid_t, uint64_t> LoaderPending;
+ 
+   uintptr_t FindFexImageBase(pid_t Pid) {
+     static const std::string SelfExe = []() {
+       char Buf[512];
++      if (FEX::ExecPrefix::Enabled()) {
++        // Started through a loader: /proc/self/exe names the loader, the FEX image is the prefix's last word.
++        return realpath(FEX::ExecPrefix::FEXBinary().c_str(), Buf) ? std::string(Buf) : std::string(FEX::ExecPrefix::FEXBinary());
++      }
+       const ssize_t n = ::readlink("/proc/self/exe", Buf, sizeof(Buf) - 1);
+       return n > 0 ? std::string(Buf, n) : std::string();
+     }();
+@@ -349,6 +359,29 @@ namespace {
+     return Lowest;
+   }
+ 
++  // True once the loader has mapped the FEX image's writable segment that holds the state block at `Addr` in its final
++  // place. glibc's loader first maps the whole image as one read-only view of the file (offset 0) and then maps each
++  // segment over it, so a write before that would be lost.
++  bool StateBlockMapped(pid_t Pid, uintptr_t Addr) {
++    const std::string Maps = "/proc/" + std::to_string(Pid) + "/maps";
++    FILE* F = fopen(Maps.c_str(), "r");
++    if (!F) {
++      return false;
++    }
++    char Line[1024];
++    bool Final = false;
++    while (fgets(Line, sizeof(Line), F)) {
++      unsigned long long Start = 0, End = 0, Offset = 0;
++      char Perms[8] {};
++      if (sscanf(Line, "%llx-%llx %7s %llx", &Start, &End, Perms, &Offset) == 4 && Addr >= Start && Addr < End) {
++        Final = Perms[0] == 'r' && Perms[1] == 'w' && Offset != 0;
++        break;
++      }
++    }
++    fclose(F);
++    return Final;
++  }
++
+   // Finds (or establishes) how to reach the state block of `Pid`. Failures are not cached.
+   Remote* Lookup(pid_t Pid) {
+     auto It = Remotes.find(Pid);
+@@ -650,6 +683,7 @@ bool FixupWaitStatus(pid_t Pid, int* Status) {
+   const int St = *Status;
+ 
+   if (WIFEXITED(St) || WIFSIGNALED(St)) {
++    LoaderPending.erase(Pid);
+     Forget(Pid, true);
+     return false;
+   }
+@@ -660,6 +694,29 @@ bool FixupWaitStatus(pid_t Pid, int* Status) {
+   // SIGTRAP / SIGSEGV signal-delivery stops of a FEX tracee come from the host kernel: they are either a
+   // guest int3 (FEX turns it into an emulated stop once the signal is re-injected) or an SMC write fault that
+   // FEX handles internally. Neither must be visible to the tracer.
++  // A loader-started tracee stepped through its startup (see LoaderPending): hide these host syscall stops and hand
++  // the tracer's request over as soon as the FEX image is mapped.
++  if (FEX::ExecPrefix::Enabled() && (St >> 16) == 0 && (WSTOPSIG(St) & 0x7f) == SIGTRAP) {
++    auto It = LoaderPending.find(Pid);
++    if (It != LoaderPending.end()) {
++      uint64_t Magic = 0;
++      Remote* R = Lookup(Pid);
++      if (R && !R->Mapped && !StateBlockMapped(Pid, R->StaticAddr)) {
++        Forget(Pid, false); // the image is not in place yet: look it up again at the next stop
++        R = nullptr;
++      }
++      if (R && ReadWord(Pid, offsetof(SharedState, Magic), &Magic) && Magic == SharedState::MagicValue) {
++        WriteWord(Pid, offsetof(SharedState, SyscallStops), It->second);
++        WriteWord(Pid, offsetof(SharedState, Attached), 1);
++        LoaderPending.erase(It);
++        HostPtrace(PTRACE_CONT, Pid, nullptr, nullptr);
++      } else {
++        HostPtrace(PTRACE_SYSCALL, Pid, nullptr, nullptr);
++      }
++      return true;
++    }
++  }
++
+   if ((St >> 16) == 0 && (WSTOPSIG(St) == SIGTRAP || WSTOPSIG(St) == SIGSEGV) && IsFexTracee(Pid)) {
+     HostPtrace(PTRACE_CONT, Pid, nullptr, reinterpret_cast<void*>(static_cast<uintptr_t>(WSTOPSIG(St))));
+     return true;
+@@ -689,6 +746,9 @@ bool FixupWaitStatus(pid_t Pid, int* Status) {
+     // The tracee is now a fresh FEX image: keep the new image's path, drop the old image's state page.
+     CaptureExecPath(Pid);
+     Forget(Pid, false);
++    if (FEX::ExecPrefix::Enabled() && !IsFexTracee(Pid)) {
++      LoaderPending[Pid] = 0;
++    }
+   }
+ 
+   if (WSTOPSIG(St) == SIGSTOP) {
+@@ -751,6 +811,11 @@ bool HandleRequest(int Request, pid_t Pid, void* Addr, void* Data, uint64_t* Res
+     if (ReadWord(Pid, offsetof(SharedState, Magic), &Magic) && Magic == SharedState::MagicValue) {
+       WriteWord(Pid, offsetof(SharedState, SyscallStops), Request == PTRACE_SYSCALL ? 1 : 0);
+       WriteWord(Pid, offsetof(SharedState, Attached), 1);
++    } else if (FEX::ExecPrefix::Enabled() && LoaderPending.count(Pid)) {
++      // Still in the loader: step its host syscalls until the FEX image is mapped (see LoaderPending).
++      LoaderPending[Pid] = Request == PTRACE_SYSCALL ? 1 : 0;
++      *Result = HostPtrace(PTRACE_SYSCALL, Pid, nullptr, Data);
++      return true;
+     }
+     *Result = HostPtrace(PTRACE_CONT, Pid, Addr, Data);
+     return true;
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+index cb4935490..21fef99e1 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+@@ -20,6 +20,7 @@ $end_info$
+ #include <limits.h>
+ #include "LinuxSyscalls/Syscalls.h"
+ #include "LinuxSyscalls/HighVAAlias.h"
++#include "Common/ExecPrefix.h"
+ #include "LinuxSyscalls/Syscalls/Thread.h"
+ #include "LinuxSyscalls/Utils/Threads.h"
+ #include "LinuxSyscalls/x32/Syscalls.h"
+@@ -449,6 +450,43 @@ uint64_t ExecveHandler(FEXCore::Core::CpuStateFrame* Frame, const char* pathname
+   // We now need to munge the arguments
+   const char NullString[] = "";
+   fextl::vector<const char*> ExecveArgs = SyscallHandler->GetCodeLoader()->GetExecveArguments();
++  // Started through a loader (FEX_EXECPREFIX): run the loader with its words in place of FEX's own argv[0].
++  const char* SelfExecPath = "/proc/self/exe";
++  if (FEX::ExecPrefix::Enabled() && !ExecveArgs.empty()) {
++    fextl::vector<const char*> Prefixed;
++    for (const auto& Word : FEX::ExecPrefix::Words()) {
++      Prefixed.emplace_back(Word.c_str());
++    }
++    Prefixed.insert(Prefixed.end(), ExecveArgs.begin() + 1, ExecveArgs.end());
++    ExecveArgs = std::move(Prefixed);
++    SelfExecPath = FEX::ExecPrefix::Loader().c_str();
++  }
++
++  // The next FEX needs the prefix too. A guest that passes its own environment without it (a sanitized exec) gets it
++  // added for FEX only. FEX_EXECPREFIX_SELFEXEC tells the new FEX that FEX exec'd it (the kernel names such a task
++  // "exe" when FEX execs /proc/self/exe). The new FEX removes what was added before the guest sees its environment
++  // (FEXInterpreter.cpp).
++  fextl::vector<const char*> PrefixEnvp;
++  fextl::string PrefixEnv;
++  if (FEX::ExecPrefix::Enabled()) {
++    bool HasPrefix = false;
++    for (auto E = EnvpPtr; E && *E; ++E) {
++      if (strncmp(*E, "FEX_EXECPREFIX=", 15) == 0) {
++        HasPrefix = true;
++      }
++      if (strncmp(*E, "FEX_EXECPREFIX_ADDED=", 21) != 0 && strncmp(*E, "FEX_EXECPREFIX_SELFEXEC=", 24) != 0) {
++        PrefixEnvp.emplace_back(*E);
++      }
++    }
++    if (!HasPrefix) {
++      PrefixEnv = fextl::fmt::format("FEX_EXECPREFIX={}", FEX::ExecPrefix::Raw());
++      PrefixEnvp.emplace_back(PrefixEnv.c_str());
++      PrefixEnvp.emplace_back("FEX_EXECPREFIX_ADDED=1");
++    }
++    PrefixEnvp.emplace_back("FEX_EXECPREFIX_SELFEXEC=1");
++    PrefixEnvp.emplace_back(nullptr);
++    EnvpPtr = const_cast<char* const*>(PrefixEnvp.data());
++  }
+ 
+   if (argv) {
+     // Overwrite the filename with the new one we are redirecting to
+@@ -479,7 +517,7 @@ uint64_t ExecveHandler(FEXCore::Core::CpuStateFrame* Frame, const char* pathname
+   }
+ 
+   GuestMaps::BeforeExec();
+-  Result = ::syscall(SYS_execveat, Args.dirfd, "/proc/self/exe", const_cast<char* const*>(ExecveArgs.data()), EnvpPtr, Args.flags);
++  Result = ::syscall(SYS_execveat, Args.dirfd, SelfExecPath, const_cast<char* const*>(ExecveArgs.data()), EnvpPtr, Args.flags);
+   GuestMaps::AfterFailedExec(SyscallHandler->VMATracking, Frame->Thread);
+   CloseSeccompFD();
+   CloseFDExecFD();
+-- 
+2.43.0
+

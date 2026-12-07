@@ -1,0 +1,1874 @@
+From f10a2586dfb9a00092c3d37a0fa8399f5c577c50 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Mon, 23 Nov 2026 09:04:19 +0530
+Subject: [PATCH 01/14] HighVA: alias window for guest addresses above a 39-bit
+ host's VA
+
+A guest fixed mapping in [0x7000_0000_0000, 0x7010_0000_0000) gets a host
+backing page below the host limit (FEX_HIGHVAWINDOW=1, off by default,
+only when the host VA is below 47 bits). Data accesses from JIT code fault
+and are emulated on the backing page (AArch64 load/store decoder, unaligned
+atomics through the SIGBUS path); code fetch, mmap/munmap/mprotect/mremap
+and pointer arguments of the syscall itself translate through the alias
+table. FEX_HIGHVADEBUG prints the window state.
+
+Needed for EAC's bootstrapper, which allocates its helper page at
+0x7001_0000_0000 and calls a raw-syscall thunk in it.
+
+Squashed from e5266310d 788ac1a97 724260021 2f3a43b1d f029260ea 35660b5c2
+3a31322fe e42155f22 443b6ab88. Hand edit: the two HighVA::PrintStats calls
+at thread/process exit from 35660b5c2 are left out (debug branch).
+---
+ .../Source/Interface/Config/Config.json.in    |   18 +
+ FEXCore/Source/Interface/Core/Frontend.cpp    |   14 +-
+ FEXCore/Source/Interface/Core/Frontend.h      |    1 +
+ FEXCore/include/FEXCore/HLE/SyscallHandler.h  |   11 +
+ Source/Tools/LinuxEmulation/CMakeLists.txt    |    1 +
+ .../LinuxSyscalls/HighVAAlias.cpp             | 1369 +++++++++++++++++
+ .../LinuxSyscalls/HighVAAlias.h               |   73 +
+ .../LinuxSyscalls/SignalDelegator.cpp         |    6 +
+ .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |   59 +-
+ .../LinuxEmulation/LinuxSyscalls/Syscalls.h   |    1 +
+ .../LinuxSyscalls/SyscallsSMCTracking.cpp     |   74 +-
+ 11 files changed, 1596 insertions(+), 31 deletions(-)
+ create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/HighVAAlias.cpp
+ create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/HighVAAlias.h
+
+diff --git a/FEXCore/Source/Interface/Config/Config.json.in b/FEXCore/Source/Interface/Config/Config.json.in
+index 5f59684e4..cb76f1ef7 100644
+--- a/FEXCore/Source/Interface/Config/Config.json.in
++++ b/FEXCore/Source/Interface/Config/Config.json.in
+@@ -798,6 +798,24 @@
+           "Disables inline syscalls in order to support seccomp handling"
+         ]
+       },
++      "HighVAWindow": {
++        "Type": "bool",
++        "Default": "false",
++        "AffectsCodeGen": "false",
++        "Desc": [
++          "On hosts with fewer than 47 bits of user address space, back fixed anonymous guest mappings in",
++          "[0x7000'0000'0000, 0x7010'0000'0000) with host memory below the host limit (at most 64 pages).",
++          "Accesses from translated code are emulated, syscall pointers into the window are translated."
++        ]
++      },
++      "HighVADebug": {
++        "Type": "bool",
++        "Default": "false",
++        "AffectsCodeGen": "false",
++        "Desc": [
++          "Print the HighVAWindow counters (faults, emulated accesses, translated syscalls) at exit."
++        ]
++      },
+       "ExtendedVolatileMetadata": {
+         "Type": "str",
+         "Default": "",
+diff --git a/FEXCore/Source/Interface/Core/Frontend.cpp b/FEXCore/Source/Interface/Core/Frontend.cpp
+index 34f8449ff..83feea7f7 100644
+--- a/FEXCore/Source/Interface/Core/Frontend.cpp
++++ b/FEXCore/Source/Interface/Core/Frontend.cpp
+@@ -138,6 +138,15 @@ int32_t Decoder::CheckRangeExecutable(uint64_t Address, uint64_t Size) {
+   return Size;
+ }
+ 
++bool Decoder::ReadCode(void* Dest, uint64_t GuestAddr, const uint8_t* HostPtr, size_t Size) {
++  auto Handler = CTX->SyscallHandler;
++  if (GuestAddr - Handler->HighVAWindowBase < Handler->HighVAWindowSize) [[unlikely]] {
++    // Guest code above the host's address space lives in alias pages; the guest address itself is not mapped.
++    return Handler->ReadHighVAGuestCode(GuestAddr, Dest, Size);
++  }
++  return FEXCore::Utils::FaultSafeRead::Copy(Dest, HostPtr, Size);
++}
++
+ uint8_t Decoder::ReadByte() {
+   if (InstructionSize >= MAX_INST_SIZE) {
+     // The CPU raises #GP(0) instead of fetching a 16th byte.
+@@ -161,8 +170,7 @@ std::optional<uint8_t> Decoder::PeekByte(uint8_t Offset) {
+   uint64_t ByteAddress = reinterpret_cast<uint64_t>(InstStream.InstStream + InstructionSize + Offset);
+   uint8_t Byte;
+   // The range check is no guarantee: another guest thread can revoke the page before the read (see FaultSafeRead).
+-  if (CheckRangeExecutable(ByteAddress, 1) == 1 &&
+-      FEXCore::Utils::FaultSafeRead::Copy(&Byte, &InstStream.AdjustedInstStream[InstructionSize + Offset], 1)) {
++  if (CheckRangeExecutable(ByteAddress, 1) == 1 && ReadCode(&Byte, ByteAddress, &InstStream.AdjustedInstStream[InstructionSize + Offset], 1)) {
+     return Byte;
+   } else {
+     return std::nullopt;
+@@ -191,7 +199,7 @@ std::pair<uint64_t, bool> Decoder::ReadData(uint8_t Size) {
+     ReadableSize = CheckRangeExecutable(Address, Size);
+     // The range check is no guarantee: another guest thread can revoke the page before the read (see FaultSafeRead).
+     // A read that faults counts as no byte of the field read.
+-    if (ReadableSize == Size && !FEXCore::Utils::FaultSafeRead::Copy(&Res, &InstStream.AdjustedInstStream[InstructionSize], Size)) {
++    if (ReadableSize == Size && !ReadCode(&Res, Address, &InstStream.AdjustedInstStream[InstructionSize], Size)) {
+       ReadableSize = 0;
+     }
+     if (ReadableSize != Size) {
+diff --git a/FEXCore/Source/Interface/Core/Frontend.h b/FEXCore/Source/Interface/Core/Frontend.h
+index 6d279b22c..d02d57e19 100644
+--- a/FEXCore/Source/Interface/Core/Frontend.h
++++ b/FEXCore/Source/Interface/Core/Frontend.h
+@@ -129,6 +129,7 @@ private:
+ 
+   uint8_t ReadByte();
+   std::optional<uint8_t> PeekByte(uint8_t Offset);
++  bool ReadCode(void* Dest, uint64_t GuestAddr, const uint8_t* HostPtr, size_t Size);
+   std::pair<uint64_t, bool> ReadData(uint8_t Size);
+ 
+   void SkipBytes(uint8_t Size) {
+diff --git a/FEXCore/include/FEXCore/HLE/SyscallHandler.h b/FEXCore/include/FEXCore/HLE/SyscallHandler.h
+index bf0cf6d6f..3dfbfe771 100644
+--- a/FEXCore/include/FEXCore/HLE/SyscallHandler.h
++++ b/FEXCore/include/FEXCore/HLE/SyscallHandler.h
+@@ -56,5 +56,16 @@ public:
+   }
+ 
+   virtual void SleepThread(FEXCore::Context::Context* CTX, FEXCore::Core::CpuStateFrame* Frame) {}
++
++  /**
++   * @brief Guest code in the high alias window (guest addresses the host cannot map) is read through the frontend.
++   *
++   * HighVAWindowSize is 0 unless the window is active. ReadHighVAGuestCode returns false when a byte is not readable.
++   */
++  virtual bool ReadHighVAGuestCode(uint64_t GuestAddr, void* Dest, size_t Size) {
++    return false;
++  }
++  uint64_t HighVAWindowBase {};
++  uint64_t HighVAWindowSize {};
+ };
+ } // namespace FEXCore::HLE
+diff --git a/Source/Tools/LinuxEmulation/CMakeLists.txt b/Source/Tools/LinuxEmulation/CMakeLists.txt
+index 3f02104ea..3eab52f9f 100644
+--- a/Source/Tools/LinuxEmulation/CMakeLists.txt
++++ b/Source/Tools/LinuxEmulation/CMakeLists.txt
+@@ -18,6 +18,7 @@ add_library(LinuxEmulation STATIC
+   LinuxSyscalls/Seccomp/BPFEmitter.cpp
+   LinuxSyscalls/Seccomp/Dumper.cpp
+   LinuxSyscalls/SignalDelegator.cpp
++  LinuxSyscalls/HighVAAlias.cpp
+   LinuxSyscalls/Syscalls.cpp
+   LinuxSyscalls/SyscallsSMCTracking.cpp
+   LinuxSyscalls/SyscallsVMATracking.cpp
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/HighVAAlias.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/HighVAAlias.cpp
+new file mode 100644
+index 000000000..700771756
+--- /dev/null
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/HighVAAlias.cpp
+@@ -0,0 +1,1369 @@
++// SPDX-License-Identifier: MIT
++/*
++$info$
++tags: LinuxSyscalls|common
++desc: Alias pages for guest addresses above the host user address space
++$end_info$
++*/
++
++#include "LinuxSyscalls/HighVAAlias.h"
++#include "LinuxSyscalls/Syscalls.h"
++#include "ArchHelpers/MContext.h"
++
++#include <FEXCore/Config/Config.h>
++#include <FEXCore/Debug/InternalThreadState.h>
++#include <FEXCore/Utils/Allocator.h>
++
++#include <atomic>
++#include <cerrno>
++#include <cstdio>
++#include <cstring>
++#include <signal.h>
++#include <sys/mman.h>
++#include <sys/syscall.h>
++#include <unistd.h>
++
++#ifndef MAP_FIXED_NOREPLACE
++#define MAP_FIXED_NOREPLACE 0x100000
++#endif
++#ifndef MREMAP_DONTUNMAP
++#define MREMAP_DONTUNMAP 4
++#endif
++
++namespace FEX::HLE::HighVA {
++namespace {
++  constexpr uint64_t PageSize = 4096;
++  constexpr uint64_t PageMask = ~(PageSize - 1);
++
++  enum PageFlags : uint32_t {
++    // The frontend decoded guest code from this page: stores into it invalidate translated code.
++    HasCode = 1,
++  };
++
++  struct Page {
++    uint64_t G; // 0 = free slot
++    uint64_t H;
++    uint32_t Prot;
++    uint32_t Flags;
++  };
++
++  bool IsEnabled = false;
++  bool Debug = false;
++  Page Pages[MaxPages];
++  std::atomic<uint32_t> LivePages {0};
++  std::atomic<uint32_t> Lock {0};
++
++  std::atomic<uint64_t> StatTraps {0};
++  std::atomic<uint64_t> StatEmulated {0};
++  std::atomic<uint64_t> StatDenied {0};
++  std::atomic<uint64_t> StatCodeReads {0};
++  std::atomic<uint64_t> StatSyscalls {0};
++  std::atomic<uint64_t> StatSyscallEFault {0};
++  std::atomic<uint64_t> StatMaps {0};
++
++  struct LockGuard {
++    LockGuard() {
++      uint32_t Expected = 0;
++      while (!Lock.compare_exchange_weak(Expected, 1, std::memory_order_acquire)) {
++        Expected = 0;
++      }
++    }
++    ~LockGuard() {
++      Lock.store(0, std::memory_order_release);
++    }
++  };
++
++  void RawLog(const char* Msg) {
++    ::syscall(SYS_write, 2, Msg, strlen(Msg));
++  }
++
++  bool InWindow(uint64_t Addr) {
++    return Addr - WindowStart < WindowEnd - WindowStart;
++  }
++
++  // Lock held.
++  Page* Find(uint64_t Addr) {
++    const uint64_t Base = Addr & PageMask;
++    for (auto& P : Pages) {
++      if (P.G == Base) {
++        return &P;
++      }
++    }
++    return nullptr;
++  }
++
++  size_t FreeSlots() {
++    size_t Count = 0;
++    for (auto& P : Pages) {
++      Count += P.G == 0;
++    }
++    return Count;
++  }
++
++  int HostProt(int GuestProt) {
++    // No host execute permission ever; an execute-only x86 page is readable.
++    int Prot = GuestProt & (PROT_READ | PROT_WRITE);
++    if (GuestProt & PROT_EXEC) {
++      Prot |= PROT_READ;
++    }
++    return Prot;
++  }
++
++  bool GuestReadable(uint32_t Prot) {
++    // x86-64 without protection keys: write and execute imply read.
++    return (Prot & (PROT_READ | PROT_WRITE | PROT_EXEC)) != 0;
++  }
++
++  bool GuestWritable(uint32_t Prot) {
++    return (Prot & PROT_WRITE) != 0;
++  }
++
++  // Lock held. Unmaps the host backing of one page and frees the slot.
++  void FreePage(Page& P) {
++    ::munmap(reinterpret_cast<void*>(P.H), PageSize);
++    P = {};
++    LivePages.fetch_sub(1, std::memory_order_relaxed);
++  }
++
++  // Lock held. Frees every alias page in [Start, End).
++  void FreeRange(uint64_t Start, uint64_t End) {
++    for (auto& P : Pages) {
++      if (P.G && P.G >= Start && P.G < End) {
++        FreePage(P);
++      }
++    }
++  }
++
++  // Lock held. Adds pages G + i -> H + i for a host region that is already mapped.
++  void AddPages(uint64_t G, uint64_t H, uint64_t Size, int Prot, uint32_t Flags) {
++    for (uint64_t Off = 0; Off < Size; Off += PageSize) {
++      for (auto& P : Pages) {
++        if (P.G == 0) {
++          P = {G + Off, H + Off, static_cast<uint32_t>(Prot), Flags};
++          LivePages.fetch_add(1, std::memory_order_relaxed);
++          break;
++        }
++      }
++    }
++  }
++
++  // Lock held. Host address of [G, G + Size) when every page is aliased with consecutive backing, else 0.
++  uint64_t ContiguousHost(uint64_t G, uint64_t Size, bool NeedRead, bool NeedWrite, bool* Denied = nullptr) {
++    if (Size == 0) {
++      return 0;
++    }
++    const uint64_t First = G & PageMask;
++    const uint64_t Last = (G + Size - 1) & PageMask;
++    if (G + Size - 1 < G) {
++      return 0;
++    }
++    uint64_t Host = 0;
++    for (uint64_t PageG = First;; PageG += PageSize) {
++      auto P = Find(PageG);
++      if (!P) {
++        return 0;
++      }
++      if ((NeedRead && !GuestReadable(P->Prot)) || (NeedWrite && !GuestWritable(P->Prot))) {
++        if (Denied) {
++          *Denied = true;
++        }
++        return 0;
++      }
++      if (PageG == First) {
++        Host = P->H;
++      } else if (P->H != Host + (PageG - First)) {
++        return 0;
++      }
++      if (PageG == Last) {
++        break;
++      }
++    }
++    return Host + (G - First);
++  }
++
++  void InvalidateCode(FEXCore::Core::InternalThreadState* Thread, uint64_t G, uint64_t Size) {
++    if (Size == 0) {
++      return;
++    }
++    const uint64_t Start = G & PageMask;
++    const uint64_t End = (G + Size + PageSize - 1) & PageMask;
++    FEX::HLE::_SyscallHandler->TM.InvalidateGuestCodeRange(Thread, Start, End - Start);
++  }
++
++  // Lock held. True when some page of [G, G + Size) holds decoded code.
++  bool RangeHasCode(uint64_t G, uint64_t Size) {
++    for (uint64_t PageG = G & PageMask; PageG < G + Size; PageG += PageSize) {
++      auto P = Find(PageG);
++      if (P && (P->Flags & HasCode)) {
++        return true;
++      }
++    }
++    return false;
++  }
++} // namespace
++
++void Init() {
++  FEX_CONFIG_OPT(HighVAWindow, HIGHVAWINDOW);
++  FEX_CONFIG_OPT(HighVADebug, HIGHVADEBUG);
++  Debug = HighVADebug();
++  IsEnabled = HighVAWindow() && FEXCore::Allocator::GetHostVABits() < 47;
++  if (Debug) {
++    char Msg[160];
++    snprintf(Msg, sizeof(Msg), "FEX highva: window %s (host VA bits %u)\n", IsEnabled ? "on" : "off",
++             static_cast<unsigned>(FEXCore::Allocator::GetHostVABits()));
++    RawLog(Msg);
++  }
++}
++
++bool Enabled() {
++  return IsEnabled;
++}
++
++bool TouchesWindow(uint64_t Addr, uint64_t Length) {
++  if (!IsEnabled) {
++    return false;
++  }
++  const uint64_t End = Addr + Length < Addr ? UINT64_MAX : Addr + Length;
++  return Addr < WindowEnd && End > WindowStart;
++}
++
++bool InsideWindow(uint64_t Addr, uint64_t Length) {
++  return IsEnabled && Length != 0 && Addr + Length > Addr && InWindow(Addr) && InWindow(Addr + Length - 1);
++}
++
++bool IsAliased(uint64_t Addr) {
++  if (!IsEnabled || !InWindow(Addr) || LivePages.load(std::memory_order_relaxed) == 0) {
++    return false;
++  }
++  LockGuard lk;
++  return Find(Addr) != nullptr;
++}
++
++uint64_t Mmap(uint64_t Addr, uint64_t Length, int Prot, int Flags, int FD, off_t Offset) {
++  const uint64_t Size = (Length + PageSize - 1) & PageMask;
++  if ((Addr & ~PageMask) || Length == 0 || Size < Length) {
++    return -EINVAL;
++  }
++  // Only whole-window ranges of anonymous private memory are aliased; everything else keeps the host's answer.
++  if (!InWindow(Addr) || !InWindow(Addr + Size - 1) || !(Flags & MAP_ANONYMOUS) || (Flags & MAP_SHARED) || !(Flags & MAP_PRIVATE)) {
++    return -ENOMEM;
++  }
++
++  LockGuard lk;
++  const bool NoReplace = (Flags & MAP_FIXED_NOREPLACE) && !(Flags & MAP_FIXED);
++  size_t Existing = 0;
++  for (uint64_t Off = 0; Off < Size; Off += PageSize) {
++    if (Find(Addr + Off)) {
++      if (NoReplace) {
++        return -EEXIST;
++      }
++      ++Existing;
++    }
++  }
++  if (Size / PageSize > FreeSlots() + Existing) {
++    return -ENOMEM;
++  }
++
++  const int HostFlags = MAP_PRIVATE | MAP_ANONYMOUS | (Flags & (MAP_NORESERVE | MAP_POPULATE));
++  void* Host = ::mmap(nullptr, Size, HostProt(Prot), HostFlags, -1, 0);
++  if (Host == MAP_FAILED) {
++    return -errno;
++  }
++  FreeRange(Addr, Addr + Size);
++  AddPages(Addr, reinterpret_cast<uint64_t>(Host), Size, Prot, 0);
++  StatMaps.fetch_add(1, std::memory_order_relaxed);
++  return Addr;
++}
++
++uint64_t Munmap(uint64_t Addr, uint64_t Length) {
++  // Called for ranges wholly inside the window only (InsideWindow); holes are fine, as on Linux.
++  const uint64_t Size = (Length + PageSize - 1) & PageMask;
++  if ((Addr & ~PageMask) || Length == 0 || Size < Length) {
++    return -EINVAL;
++  }
++  LockGuard lk;
++  FreeRange(Addr, Addr + Size);
++  return 0;
++}
++
++uint64_t Mprotect(uint64_t Addr, uint64_t Length, int Prot) {
++  if (Addr & ~PageMask) {
++    return -EINVAL;
++  }
++  const uint64_t Size = (Length + PageSize - 1) & PageMask;
++  if (Size < Length) {
++    return -ENOMEM;
++  }
++  if (Size == 0) {
++    return 0;
++  }
++  LockGuard lk;
++  // Linux: ENOMEM when part of the range is not mapped, and nothing changes.
++  for (uint64_t Off = 0; Off < Size; Off += PageSize) {
++    if (!Find(Addr + Off)) {
++      return -ENOMEM;
++    }
++  }
++  for (uint64_t Off = 0; Off < Size; Off += PageSize) {
++    auto P = Find(Addr + Off);
++    if (::mprotect(reinterpret_cast<void*>(P->H), PageSize, HostProt(Prot)) != 0) {
++      return -errno;
++    }
++    P->Prot = Prot;
++  }
++  return 0;
++}
++
++uint64_t Mremap(uint64_t OldAddr, uint64_t OldSize, uint64_t NewSize, int Flags, uint64_t NewAddr, int OldProt) {
++  OldSize = (OldSize + PageSize - 1) & PageMask;
++  NewSize = (NewSize + PageSize - 1) & PageMask;
++  if ((OldAddr & ~PageMask) || NewSize == 0 || (Flags & MREMAP_DONTUNMAP) || ((Flags & MREMAP_FIXED) && !(Flags & MREMAP_MAYMOVE))) {
++    return -EINVAL;
++  }
++  const bool Fixed = Flags & MREMAP_FIXED;
++  if (Fixed && (NewAddr & ~PageMask)) {
++    return -EINVAL;
++  }
++
++  LockGuard lk;
++  if (!InWindow(OldAddr)) {
++    // A low mapping moved into the window.
++    if (!Fixed || OldSize == 0 || !InWindow(NewAddr) || !InWindow(NewAddr + NewSize - 1)) {
++      return -ENOMEM;
++    }
++    size_t Existing = 0;
++    for (uint64_t Off = 0; Off < NewSize; Off += PageSize) {
++      Existing += Find(NewAddr + Off) != nullptr;
++    }
++    if (NewSize / PageSize > FreeSlots() + Existing) {
++      return -ENOMEM;
++    }
++    void* Host = ::mremap(reinterpret_cast<void*>(OldAddr), OldSize, NewSize, MREMAP_MAYMOVE);
++    if (Host == MAP_FAILED) {
++      return -errno;
++    }
++    FreeRange(NewAddr, NewAddr + NewSize);
++    AddPages(NewAddr, reinterpret_cast<uint64_t>(Host), NewSize, OldProt, 0);
++    return NewAddr;
++  }
++
++  if (OldSize == 0) {
++    // Mirroring needs a shared mapping, which is never aliased.
++    return -EINVAL;
++  }
++  const uint64_t OldHost = ContiguousHost(OldAddr, OldSize, false, false);
++  for (uint64_t Off = 0; Off < OldSize; Off += PageSize) {
++    if (!Find(OldAddr + Off)) {
++      return -EFAULT;
++    }
++  }
++  const uint32_t Prot = Find(OldAddr)->Prot;
++
++  if (!Fixed) {
++    if (NewSize <= OldSize) {
++      FreeRange(OldAddr + NewSize, OldAddr + OldSize);
++      return OldAddr;
++    }
++    // Grow in place when the following pages are free.
++    bool InPlace = InWindow(OldAddr + NewSize - 1) && (NewSize - OldSize) / PageSize <= FreeSlots();
++    for (uint64_t Off = OldSize; InPlace && Off < NewSize; Off += PageSize) {
++      InPlace = Find(OldAddr + Off) == nullptr;
++    }
++    if (InPlace) {
++      void* Extra = ::mmap(nullptr, NewSize - OldSize, HostProt(Prot), MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++      if (Extra == MAP_FAILED) {
++        return -errno;
++      }
++      AddPages(OldAddr + OldSize, reinterpret_cast<uint64_t>(Extra), NewSize - OldSize, Prot, 0);
++      return OldAddr;
++    }
++    if (!(Flags & MREMAP_MAYMOVE)) {
++      return -ENOMEM;
++    }
++    // Moved: the kernel picks the new address, which is ordinary low memory.
++    if (!OldHost) {
++      return -ENOMEM;
++    }
++    void* Host = ::mremap(reinterpret_cast<void*>(OldHost), OldSize, NewSize, MREMAP_MAYMOVE);
++    if (Host == MAP_FAILED) {
++      return -errno;
++    }
++    for (uint64_t Off = 0; Off < OldSize; Off += PageSize) {
++      *Find(OldAddr + Off) = {};
++      LivePages.fetch_sub(1, std::memory_order_relaxed);
++    }
++    if (HostProt(Prot) != static_cast<int>(Prot)) {
++      ::mprotect(Host, NewSize, Prot);
++    }
++    return reinterpret_cast<uint64_t>(Host);
++  }
++
++  if (!OldHost) {
++    return -ENOMEM;
++  }
++  if (InWindow(NewAddr)) {
++    if (!InWindow(NewAddr + NewSize - 1)) {
++      return -ENOMEM;
++    }
++    size_t Existing = 0;
++    for (uint64_t Off = 0; Off < NewSize; Off += PageSize) {
++      auto P = Find(NewAddr + Off);
++      Existing += P && (P->G < OldAddr || P->G >= OldAddr + OldSize);
++    }
++    if (NewSize / PageSize > FreeSlots() + OldSize / PageSize + Existing) {
++      return -ENOMEM;
++    }
++    void* Host = ::mremap(reinterpret_cast<void*>(OldHost), OldSize, NewSize, MREMAP_MAYMOVE);
++    if (Host == MAP_FAILED) {
++      return -errno;
++    }
++    for (uint64_t Off = 0; Off < OldSize; Off += PageSize) {
++      *Find(OldAddr + Off) = {};
++      LivePages.fetch_sub(1, std::memory_order_relaxed);
++    }
++    FreeRange(NewAddr, NewAddr + NewSize);
++    AddPages(NewAddr, reinterpret_cast<uint64_t>(Host), NewSize, Prot, 0);
++    return NewAddr;
++  }
++
++  // Out of the window to a fixed low address.
++  void* Host = ::mremap(reinterpret_cast<void*>(OldHost), OldSize, NewSize, MREMAP_MAYMOVE | MREMAP_FIXED, reinterpret_cast<void*>(NewAddr));
++  if (Host == MAP_FAILED) {
++    return -errno;
++  }
++  for (uint64_t Off = 0; Off < OldSize; Off += PageSize) {
++    *Find(OldAddr + Off) = {};
++    LivePages.fetch_sub(1, std::memory_order_relaxed);
++  }
++  if (HostProt(Prot) != static_cast<int>(Prot)) {
++    ::mprotect(Host, NewSize, Prot);
++  }
++  return NewAddr;
++}
++
++bool ReadCode(uint64_t GuestAddr, void* Dest, size_t Size) {
++  if (!IsEnabled || LivePages.load(std::memory_order_relaxed) == 0) {
++    return false;
++  }
++  StatCodeReads.fetch_add(1, std::memory_order_relaxed);
++  LockGuard lk;
++  auto Out = static_cast<uint8_t*>(Dest);
++  for (size_t i = 0; i < Size; ++i) {
++    auto P = Find(GuestAddr + i);
++    // Execute permission is checked by the frontend (QueryGuestExecutableRange, READ_IMPLIES_EXEC included).
++    if (!P || !GuestReadable(P->Prot)) {
++      return false;
++    }
++    P->Flags |= HasCode;
++    Out[i] = *reinterpret_cast<const uint8_t*>(P->H + ((GuestAddr + i) & ~PageMask));
++  }
++  return true;
++}
++
++///////////////////////////////////////////////////////////////////////////////////////////////////
++// AArch64 load/store emulation
++///////////////////////////////////////////////////////////////////////////////////////////////////
++namespace {
++#ifdef ARCHITECTURE_arm64
++  struct CPU {
++    uint64_t* X; // x0-x30
++    uint64_t* SP;
++    __uint128_t* V;
++  };
++
++  uint64_t ReadX(const CPU& C, uint32_t R) {
++    return R == 31 ? 0 : C.X[R];
++  }
++  uint64_t ReadXSP(const CPU& C, uint32_t R) {
++    return R == 31 ? *C.SP : C.X[R];
++  }
++  void WriteX(CPU& C, uint32_t R, uint64_t Val) {
++    if (R != 31) {
++      C.X[R] = Val;
++    }
++  }
++  void WriteXSP(CPU& C, uint32_t R, uint64_t Val) {
++    if (R == 31) {
++      *C.SP = Val;
++    } else {
++      C.X[R] = Val;
++    }
++  }
++
++  int64_t SignExtend(uint64_t Val, unsigned Bits) {
++    const unsigned Shift = 64 - Bits;
++    return static_cast<int64_t>(Val << Shift) >> Shift;
++  }
++
++  uint64_t SizeMask(unsigned Bytes) {
++    return Bytes >= 8 ? ~0ULL : (1ULL << (Bytes * 8)) - 1;
++  }
++
++  enum class Check { Ok, Unmapped, Denied };
++
++  // Lock held. All bytes of [G, G + Size) must be alias pages with the needed guest permission.
++  Check CheckAccess(uint64_t G, uint64_t Size, bool Read, bool Write) {
++    for (uint64_t PageG = G & PageMask; PageG < G + Size; PageG += PageSize) {
++      auto P = Find(PageG);
++      if (!P) {
++        return Check::Unmapped;
++      }
++      if ((Read && !GuestReadable(P->Prot)) || (Write && !GuestWritable(P->Prot))) {
++        return Check::Denied;
++      }
++    }
++    return Check::Ok;
++  }
++
++  // Lock held, access checked.
++  void ReadMem(uint64_t G, void* Dest, uint64_t Size) {
++    auto Out = static_cast<uint8_t*>(Dest);
++    for (uint64_t i = 0; i < Size; ++i) {
++      auto P = Find(G + i);
++      Out[i] = *reinterpret_cast<const uint8_t*>(P->H + ((G + i) & ~PageMask));
++    }
++  }
++
++  // Lock held, access checked. Returns true when a page with decoded code was written.
++  bool WriteMem(uint64_t G, const void* Src, uint64_t Size) {
++    auto In = static_cast<const uint8_t*>(Src);
++    bool Code = false;
++    for (uint64_t i = 0; i < Size; ++i) {
++      auto P = Find(G + i);
++      *reinterpret_cast<uint8_t*>(P->H + ((G + i) & ~PageMask)) = In[i];
++      Code |= (P->Flags & HasCode) != 0;
++    }
++    return Code;
++  }
++
++  uint64_t Load(uint64_t G, unsigned Bytes) {
++    uint64_t Val = 0;
++    ReadMem(G, &Val, Bytes);
++    return Val;
++  }
++
++  struct Access {
++    uint64_t Addr;
++    uint64_t Size;
++    bool Read;
++    bool Write;
++  };
++
++  // The decoded instruction: every memory range it touches, and the operation, run once the ranges are checked.
++  struct Decoded {
++    Access Ranges[2] {};
++    int NumRanges = 0;
++    bool Supported = false;
++    bool WroteCode = false;
++  };
++
++  void AddRange(Decoded& D, uint64_t Addr, uint64_t Size, bool Read, bool Write) {
++    D.Ranges[D.NumRanges++] = {Addr, Size, Read, Write};
++  }
++
++  uint64_t ExtendReg(uint64_t Val, uint32_t Option) {
++    switch (Option) {
++    case 0b010: return static_cast<uint32_t>(Val);                        // UXTW
++    case 0b011: return Val;                                               // LSL / UXTX
++    case 0b110: return static_cast<uint64_t>(SignExtend(Val & 0xFFFFFFFFULL, 32)); // SXTW
++    case 0b111: return Val;                                               // SXTX
++    default: return Val;
++    }
++  }
++
++  // Executes the instruction (Run == true) or only decodes its memory ranges (Run == false).
++  // Returns false for an encoding this emulator does not know.
++  bool Emulate(CPU& C, uint32_t I, Decoded& D, bool Run) {
++    const uint32_t Rt = I & 31;
++    const uint32_t Rn = (I >> 5) & 31;
++
++    // Load/store register: unsigned immediate, unscaled/pre/post/unprivileged immediate, register offset.
++    const bool UImm = (I & 0x3B000000) == 0x39000000;
++    const bool Imm9 = (I & 0x3B200000) == 0x38000000;
++    const bool RegOff = (I & 0x3B200C00) == 0x38200800;
++    if (UImm || Imm9 || RegOff) {
++      const uint32_t Size = I >> 30;
++      const bool V = (I >> 26) & 1;
++      const uint32_t Opc = (I >> 22) & 3;
++      uint32_t Scale = Size;
++      if (V && (Opc & 2)) {
++        if (Size != 0) {
++          return false;
++        }
++        Scale = 4;
++      }
++      if (!V && Size == 3 && Opc == 2) {
++        // PRFM / PRFUM: a hint, no access.
++        D.Supported = true;
++        return true;
++      }
++      if (!V && ((Size == 2 && Opc == 3) || (Size == 3 && Opc == 3))) {
++        return false;
++      }
++      const uint64_t Base = ReadXSP(C, Rn);
++      uint64_t Addr = Base;
++      bool WriteBack = false;
++      uint64_t NewBase = Base;
++      if (UImm) {
++        Addr = Base + ((static_cast<uint64_t>((I >> 10) & 0xFFF)) << Scale);
++      } else if (Imm9) {
++        const int64_t Off = SignExtend((I >> 12) & 0x1FF, 9);
++        switch ((I >> 10) & 3) {
++        case 0: // unscaled
++        case 2: // unprivileged
++          Addr = Base + Off;
++          break;
++        case 1: // post-index
++          Addr = Base;
++          NewBase = Base + Off;
++          WriteBack = true;
++          break;
++        case 3: // pre-index
++          Addr = Base + Off;
++          NewBase = Addr;
++          WriteBack = true;
++          break;
++        }
++      } else {
++        const uint32_t Option = (I >> 13) & 7;
++        if (!(Option & 2)) {
++          return false;
++        }
++        const uint32_t Shift = ((I >> 12) & 1) ? Scale : 0;
++        Addr = Base + (ExtendReg(ReadX(C, (I >> 16) & 31), Option) << Shift);
++      }
++      const uint64_t Bytes = 1ULL << Scale;
++      const bool IsLoad = V ? (Opc & 1) : (Opc != 0);
++      AddRange(D, Addr, Bytes, IsLoad, !IsLoad);
++      D.Supported = true;
++      if (!Run) {
++        return true;
++      }
++      if (V) {
++        if (IsLoad) {
++          __uint128_t Val = 0;
++          ReadMem(Addr, &Val, Bytes);
++          C.V[Rt] = Val;
++        } else {
++          __uint128_t Val = C.V[Rt];
++          D.WroteCode |= WriteMem(Addr, &Val, Bytes);
++        }
++      } else if (Opc == 0) {
++        const uint64_t Val = ReadX(C, Rt);
++        D.WroteCode |= WriteMem(Addr, &Val, Bytes);
++      } else {
++        uint64_t Val = Load(Addr, Bytes);
++        if (Opc == 2) {
++          Val = SignExtend(Val, Bytes * 8);
++        } else if (Opc == 3) {
++          Val = static_cast<uint32_t>(SignExtend(Val, Bytes * 8));
++        }
++        WriteX(C, Rt, Val);
++      }
++      if (WriteBack) {
++        WriteXSP(C, Rn, NewBase);
++      }
++      return true;
++    }
++
++    // Load/store pair.
++    if ((I & 0x3A000000) == 0x28000000) {
++      const uint32_t Opc = I >> 30;
++      const bool V = (I >> 26) & 1;
++      const uint32_t Idx = (I >> 23) & 3;
++      const bool L = (I >> 22) & 1;
++      const int64_t Imm7 = SignExtend((I >> 15) & 0x7F, 7);
++      const uint32_t Rt2 = (I >> 10) & 31;
++      uint64_t Bytes;
++      bool SignedWord = false;
++      if (V) {
++        if (Opc == 3) {
++          return false;
++        }
++        Bytes = 4ULL << Opc;
++      } else {
++        if (Opc == 0) {
++          Bytes = 4;
++        } else if (Opc == 2) {
++          Bytes = 8;
++        } else if (Opc == 1 && L) {
++          Bytes = 4;
++          SignedWord = true;
++        } else {
++          return false;
++        }
++      }
++      const uint64_t Base = ReadXSP(C, Rn);
++      const int64_t Off = Imm7 * static_cast<int64_t>(Bytes);
++      uint64_t Addr = Base;
++      bool WriteBack = false;
++      uint64_t NewBase = Base;
++      switch (Idx) {
++      case 0:
++      case 2: Addr = Base + Off; break;
++      case 1:
++        NewBase = Base + Off;
++        WriteBack = true;
++        break;
++      case 3:
++        Addr = Base + Off;
++        NewBase = Addr;
++        WriteBack = true;
++        break;
++      }
++      AddRange(D, Addr, 2 * Bytes, L, !L);
++      D.Supported = true;
++      if (!Run) {
++        return true;
++      }
++      if (V) {
++        if (L) {
++          __uint128_t A = 0, B = 0;
++          ReadMem(Addr, &A, Bytes);
++          ReadMem(Addr + Bytes, &B, Bytes);
++          C.V[Rt] = A;
++          C.V[Rt2] = B;
++        } else {
++          __uint128_t A = C.V[Rt], B = C.V[Rt2];
++          D.WroteCode |= WriteMem(Addr, &A, Bytes);
++          D.WroteCode |= WriteMem(Addr + Bytes, &B, Bytes);
++        }
++      } else if (L) {
++        uint64_t A = Load(Addr, Bytes);
++        uint64_t B = Load(Addr + Bytes, Bytes);
++        if (SignedWord) {
++          A = SignExtend(A, 32);
++          B = SignExtend(B, 32);
++        }
++        WriteX(C, Rt, A);
++        WriteX(C, Rt2, B);
++      } else {
++        const uint64_t A = ReadX(C, Rt), B = ReadX(C, Rt2);
++        D.WroteCode |= WriteMem(Addr, &A, Bytes);
++        D.WroteCode |= WriteMem(Addr + Bytes, &B, Bytes);
++      }
++      if (WriteBack) {
++        WriteXSP(C, Rn, NewBase);
++      }
++      return true;
++    }
++
++    // Load/store exclusive, ordered, compare-and-swap.
++    if ((I & 0x3F000000) == 0x08000000) {
++      const uint32_t Size = I >> 30;
++      const bool O2 = (I >> 23) & 1;
++      const bool L = (I >> 22) & 1;
++      const bool O1 = (I >> 21) & 1;
++      const uint32_t Rs = (I >> 16) & 31;
++      const uint32_t Rt2 = (I >> 10) & 31;
++      const uint64_t Addr = ReadXSP(C, Rn);
++      const uint64_t Bytes = 1ULL << Size;
++
++      if (!O2 && !O1) {
++        // LDXR/LDAXR, STXR/STLXR. The store always succeeds: every guest access to an alias page traps, so the
++        // emulated pair is serialized against other emulated accesses (not against a concurrent second LDXR).
++        AddRange(D, Addr, Bytes, L, !L);
++        D.Supported = true;
++        if (!Run) {
++          return true;
++        }
++        if (L) {
++          WriteX(C, Rt, Load(Addr, Bytes));
++        } else {
++          const uint64_t Val = ReadX(C, Rt);
++          D.WroteCode |= WriteMem(Addr, &Val, Bytes);
++          WriteX(C, Rs, 0);
++        }
++        return true;
++      }
++      if (!O2 && O1) {
++        if (Size & 2) {
++          // LDXP/LDAXP, STXP/STLXP.
++          const uint64_t Elem = Size == 3 ? 8 : 4;
++          AddRange(D, Addr, 2 * Elem, L, !L);
++          D.Supported = true;
++          if (!Run) {
++            return true;
++          }
++          if (L) {
++            const uint64_t A = Load(Addr, Elem), B = Load(Addr + Elem, Elem);
++            WriteX(C, Rt, A);
++            WriteX(C, Rt2, B);
++          } else {
++            const uint64_t A = ReadX(C, Rt), B = ReadX(C, Rt2);
++            D.WroteCode |= WriteMem(Addr, &A, Elem);
++            D.WroteCode |= WriteMem(Addr + Elem, &B, Elem);
++            WriteX(C, Rs, 0);
++          }
++          return true;
++        }
++        // CASP / CASPA / CASPL / CASPAL.
++        if (Rt2 != 31 || (Rs & 1) || (Rt & 1)) {
++          return false;
++        }
++        const uint64_t Elem = (Size & 1) ? 8 : 4;
++        AddRange(D, Addr, 2 * Elem, true, true);
++        D.Supported = true;
++        if (!Run) {
++          return true;
++        }
++        const uint64_t Mask = SizeMask(Elem);
++        const uint64_t Old0 = Load(Addr, Elem), Old1 = Load(Addr + Elem, Elem);
++        if (Old0 == (ReadX(C, Rs) & Mask) && Old1 == (ReadX(C, Rs + 1) & Mask)) {
++          const uint64_t N0 = ReadX(C, Rt), N1 = ReadX(C, Rt + 1);
++          D.WroteCode |= WriteMem(Addr, &N0, Elem);
++          D.WroteCode |= WriteMem(Addr + Elem, &N1, Elem);
++        }
++        WriteX(C, Rs, Old0);
++        WriteX(C, Rs + 1, Old1);
++        return true;
++      }
++      if (O2 && !O1) {
++        // LDAR/LDLAR, STLR/STLLR.
++        AddRange(D, Addr, Bytes, L, !L);
++        D.Supported = true;
++        if (!Run) {
++          return true;
++        }
++        if (L) {
++          WriteX(C, Rt, Load(Addr, Bytes));
++        } else {
++          const uint64_t Val = ReadX(C, Rt);
++          D.WroteCode |= WriteMem(Addr, &Val, Bytes);
++        }
++        return true;
++      }
++      // CAS / CASA / CASL / CASAL.
++      if (Rt2 != 31) {
++        return false;
++      }
++      AddRange(D, Addr, Bytes, true, true);
++      D.Supported = true;
++      if (!Run) {
++        return true;
++      }
++      const uint64_t Old = Load(Addr, Bytes);
++      if (Old == (ReadX(C, Rs) & SizeMask(Bytes))) {
++        const uint64_t New = ReadX(C, Rt);
++        D.WroteCode |= WriteMem(Addr, &New, Bytes);
++      }
++      WriteX(C, Rs, Old);
++      return true;
++    }
++
++    // Atomic memory operations (LSE) and LDAPR.
++    if ((I & 0x3F200C00) == 0x38200000) {
++      const uint32_t Size = I >> 30;
++      const uint32_t Rs = (I >> 16) & 31;
++      const bool O3 = (I >> 15) & 1;
++      const uint32_t Opc = (I >> 12) & 7;
++      const uint64_t Addr = ReadXSP(C, Rn);
++      const uint64_t Bytes = 1ULL << Size;
++      if (O3 && Opc == 4) {
++        // LDAPR
++        AddRange(D, Addr, Bytes, true, false);
++        D.Supported = true;
++        if (Run) {
++          WriteX(C, Rt, Load(Addr, Bytes));
++        }
++        return true;
++      }
++      if (O3 && Opc != 0) {
++        return false;
++      }
++      AddRange(D, Addr, Bytes, true, true);
++      D.Supported = true;
++      if (!Run) {
++        return true;
++      }
++      const uint64_t Mask = SizeMask(Bytes);
++      const uint64_t Old = Load(Addr, Bytes);
++      const uint64_t S = ReadX(C, Rs) & Mask;
++      uint64_t New = 0;
++      if (O3) {
++        New = S; // SWP
++      } else {
++        const int64_t SOld = SignExtend(Old, Bytes * 8), SS = SignExtend(S, Bytes * 8);
++        switch (Opc) {
++        case 0: New = Old + S; break;                   // LDADD
++        case 1: New = Old & ~S; break;                  // LDCLR
++        case 2: New = Old ^ S; break;                   // LDEOR
++        case 3: New = Old | S; break;                   // LDSET
++        case 4: New = SOld > SS ? Old : S; break;       // LDSMAX
++        case 5: New = SOld < SS ? Old : S; break;       // LDSMIN
++        case 6: New = Old > S ? Old : S; break;         // LDUMAX
++        case 7: New = Old < S ? Old : S; break;         // LDUMIN
++        }
++        New &= Mask;
++      }
++      D.WroteCode |= WriteMem(Addr, &New, Bytes);
++      WriteX(C, Rt, Old);
++      return true;
++    }
++
++    // LDAPUR / STLUR (RCpc unscaled immediate).
++    if ((I & 0x3F200C00) == 0x19000000) {
++      const uint32_t Size = I >> 30;
++      const uint32_t Opc = (I >> 22) & 3;
++      const uint64_t Addr = ReadXSP(C, Rn) + SignExtend((I >> 12) & 0x1FF, 9);
++      const uint64_t Bytes = 1ULL << Size;
++      if ((Opc == 2 && Size == 3) || (Opc == 3 && Size >= 2)) {
++        return false;
++      }
++      AddRange(D, Addr, Bytes, Opc != 0, Opc == 0);
++      D.Supported = true;
++      if (!Run) {
++        return true;
++      }
++      if (Opc == 0) {
++        const uint64_t Val = ReadX(C, Rt);
++        D.WroteCode |= WriteMem(Addr, &Val, Bytes);
++      } else {
++        uint64_t Val = Load(Addr, Bytes);
++        if (Opc == 2) {
++          Val = SignExtend(Val, Bytes * 8);
++        } else if (Opc == 3) {
++          Val = static_cast<uint32_t>(SignExtend(Val, Bytes * 8));
++        }
++        WriteX(C, Rt, Val);
++      }
++      return true;
++    }
++
++    // Advanced SIMD load/store multiple structures, LD1/ST1 only (1-4 consecutive registers).
++    if ((I & 0xBFBF0000) == 0x0C000000 || (I & 0xBFA00000) == 0x0C800000) {
++      const bool Post = (I >> 23) & 1;
++      const bool Q = (I >> 30) & 1;
++      const bool L = (I >> 22) & 1;
++      const uint32_t Opcode = (I >> 12) & 0xF;
++      uint32_t NumRegs;
++      switch (Opcode) {
++      case 0b0111: NumRegs = 1; break;
++      case 0b1010: NumRegs = 2; break;
++      case 0b0110: NumRegs = 3; break;
++      case 0b0010: NumRegs = 4; break;
++      default: return false;
++      }
++      const uint64_t RegBytes = Q ? 16 : 8;
++      const uint64_t Addr = ReadXSP(C, Rn);
++      AddRange(D, Addr, RegBytes * NumRegs, L, !L);
++      D.Supported = true;
++      if (!Run) {
++        return true;
++      }
++      for (uint32_t r = 0; r < NumRegs; ++r) {
++        const uint32_t Reg = (Rt + r) & 31;
++        if (L) {
++          __uint128_t Val = 0;
++          ReadMem(Addr + r * RegBytes, &Val, RegBytes);
++          C.V[Reg] = Val;
++        } else {
++          __uint128_t Val = C.V[Reg];
++          D.WroteCode |= WriteMem(Addr + r * RegBytes, &Val, RegBytes);
++        }
++      }
++      if (Post) {
++        const uint32_t Rm = (I >> 16) & 31;
++        WriteXSP(C, Rn, Addr + (Rm == 31 ? RegBytes * NumRegs : ReadX(C, Rm)));
++      }
++      return true;
++    }
++
++    // Advanced SIMD load/store single structure, LD1/ST1 (one lane) and LD1R only.
++    if ((I & 0xBF9F0000) == 0x0D000000 || (I & 0xBF800000) == 0x0D800000) {
++      const bool Post = (I >> 23) & 1;
++      const bool Q = (I >> 30) & 1;
++      const bool L = (I >> 22) & 1;
++      const bool R = (I >> 21) & 1;
++      const uint32_t Opcode = (I >> 13) & 7;
++      const bool S = (I >> 12) & 1;
++      const uint32_t Size = (I >> 10) & 3;
++      if (R) {
++        return false;
++      }
++      uint64_t Elem;
++      uint32_t Index = 0;
++      bool Replicate = false;
++      switch (Opcode) {
++      case 0b000:
++        Elem = 1;
++        Index = (Q << 3) | (S << 2) | Size;
++        break;
++      case 0b010:
++        if (Size & 1) {
++          return false;
++        }
++        Elem = 2;
++        Index = (Q << 2) | (S << 1) | (Size >> 1);
++        break;
++      case 0b100:
++        if (Size == 0) {
++          Elem = 4;
++          Index = (Q << 1) | S;
++        } else if (Size == 1 && !S) {
++          Elem = 8;
++          Index = Q;
++        } else {
++          return false;
++        }
++        break;
++      case 0b110:
++        if (!L || S) {
++          return false;
++        }
++        Elem = 1ULL << Size;
++        Replicate = true;
++        break;
++      default: return false;
++      }
++      const uint64_t Addr = ReadXSP(C, Rn);
++      AddRange(D, Addr, Elem, L, !L);
++      D.Supported = true;
++      if (!Run) {
++        return true;
++      }
++      uint8_t Bytes[16];
++      memcpy(Bytes, &C.V[Rt], 16);
++      if (Replicate) {
++        uint8_t Val[8] {};
++        ReadMem(Addr, Val, Elem);
++        const uint64_t Total = Q ? 16 : 8;
++        memset(Bytes, 0, 16);
++        for (uint64_t Off = 0; Off < Total; Off += Elem) {
++          memcpy(Bytes + Off, Val, Elem);
++        }
++        memcpy(&C.V[Rt], Bytes, 16);
++      } else if (L) {
++        ReadMem(Addr, Bytes + Index * Elem, Elem);
++        memcpy(&C.V[Rt], Bytes, 16);
++      } else {
++        D.WroteCode |= WriteMem(Addr, Bytes + Index * Elem, Elem);
++      }
++      if (Post) {
++        const uint32_t Rm = (I >> 16) & 31;
++        WriteXSP(C, Rn, Addr + (Rm == 31 ? Elem : ReadX(C, Rm)));
++      }
++      return true;
++    }
++
++    // DC ZVA
++    if ((I & 0xFFFFFFE0) == 0xD50B7420) {
++      uint64_t DCZID;
++      __asm__ volatile("mrs %0, dczid_el0" : "=r"(DCZID));
++      const uint64_t Block = 4ULL << (DCZID & 0xF);
++      const uint64_t Addr = ReadX(C, Rt) & ~(Block - 1);
++      AddRange(D, Addr, Block, false, true);
++      D.Supported = true;
++      if (!Run) {
++        return true;
++      }
++      uint8_t Zero[256] {};
++      for (uint64_t Off = 0; Off < Block; Off += sizeof(Zero)) {
++        D.WroteCode |= WriteMem(Addr + Off, Zero, Block - Off < sizeof(Zero) ? Block - Off : sizeof(Zero));
++      }
++      return true;
++    }
++
++    return false;
++  }
++#endif
++} // namespace
++
++bool TryHandleFault(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext, bool PCInJIT) {
++#ifdef ARCHITECTURE_arm64
++  auto SigInfo = static_cast<siginfo_t*>(Info);
++  const uint64_t FaultAddr = reinterpret_cast<uint64_t>(SigInfo->si_addr);
++  if (!IsEnabled || !InWindow(FaultAddr) || LivePages.load(std::memory_order_relaxed) == 0) {
++    return false;
++  }
++  StatTraps.fetch_add(1, std::memory_order_relaxed);
++
++  const uint64_t PC = ArchHelpers::Context::GetPc(UContext);
++  bool Live;
++  {
++    LockGuard lk;
++    Live = Find(FaultAddr) != nullptr;
++  }
++  if (!PCInJIT) {
++    // FEX's own code touched a window address. Fault-safe accessors give the syscall EFAULT; anything else keeps the
++    // behaviour it had before (a guest fault). Never emulated: the instruction is not one the JIT emitted.
++    if (Debug && Live) {
++      char Msg[160];
++      snprintf(Msg, sizeof(Msg), "FEX highva: fault at 0x%lx from host code pc 0x%lx, not emulated\n", FaultAddr, PC);
++      RawLog(Msg);
++    }
++    return false;
++  }
++  if (!Live) {
++    return false;
++  }
++
++  CPU C {ArchHelpers::Context::GetArmGPRs(UContext), reinterpret_cast<uint64_t*>(&ArchHelpers::Context::GetMContext(UContext)->sp),
++         ArchHelpers::Context::GetArmFPRs(UContext)};
++  const uint32_t Instr = *reinterpret_cast<const uint32_t*>(PC);
++
++  Decoded D;
++  {
++    LockGuard lk;
++    if (!Emulate(C, Instr, D, false) || !D.Supported) {
++      char Msg[200];
++      snprintf(Msg, sizeof(Msg), "FEX highva: unknown memory instruction 0x%08x at pc 0x%lx (fault 0x%lx), giving up\n", Instr, PC, FaultAddr);
++      RawLog(Msg);
++      ::syscall(SYS_exit_group, 134);
++    }
++    for (int i = 0; i < D.NumRanges; ++i) {
++      const auto& R = D.Ranges[i];
++      const auto Res = CheckAccess(R.Addr, R.Size, R.Read, R.Write);
++      if (Res == Check::Ok) {
++        continue;
++      }
++      if (Res == Check::Denied && Signal == SIGSEGV) {
++        // Mapped alias page without the permission: the host reports MAPERR (nothing is mapped at G), Linux ACCERR.
++        SigInfo->si_code = SEGV_ACCERR;
++      }
++      // The guest fault address is the first inaccessible byte.
++      uint64_t Bad = R.Addr;
++      for (uint64_t PageG = R.Addr & PageMask; PageG < R.Addr + R.Size; PageG += PageSize) {
++        auto P = Find(PageG);
++        if (!P || (R.Read && !GuestReadable(P->Prot)) || (R.Write && !GuestWritable(P->Prot))) {
++          Bad = PageG < R.Addr ? R.Addr : PageG;
++          break;
++        }
++      }
++      SigInfo->si_addr = reinterpret_cast<void*>(Bad);
++      StatDenied.fetch_add(1, std::memory_order_relaxed);
++      return false;
++    }
++    Emulate(C, Instr, D, true);
++  }
++  StatEmulated.fetch_add(1, std::memory_order_relaxed);
++  if (D.WroteCode) {
++    for (int i = 0; i < D.NumRanges; ++i) {
++      if (D.Ranges[i].Write) {
++        InvalidateCode(Thread, D.Ranges[i].Addr, D.Ranges[i].Size);
++      }
++    }
++  }
++  ArchHelpers::Context::SetPc(UContext, PC + 4);
++  return true;
++#else
++  return false;
++#endif
++}
++
++///////////////////////////////////////////////////////////////////////////////////////////////////
++// Syscall arguments
++///////////////////////////////////////////////////////////////////////////////////////////////////
++namespace {
++  enum class Kind : uint8_t { None, BufR, BufW, BufWFixed, Str, Range, RangeVecW };
++  struct ArgSpec {
++    Kind K;
++    uint8_t Arg;   // argument index, 1-based
++    uint16_t Len;  // length argument index (BufR/BufW/Range), or fixed size (BufWFixed)
++  };
++  struct SyscallSpec {
++    uint64_t Nr;
++    ArgSpec Args[3];
++  };
++
++  // x86-64 syscall numbers.
++  constexpr uint16_t StatSize = 144;
++  constexpr SyscallSpec Covered[] = {
++    {0, {{Kind::BufW, 2, 3}}},                                        // read
++    {1, {{Kind::BufR, 2, 3}}},                                        // write
++    {17, {{Kind::BufW, 2, 3}}},                                       // pread64
++    {18, {{Kind::BufR, 2, 3}}},                                       // pwrite64
++    {2, {{Kind::Str, 1, 0}}},                                         // open
++    {257, {{Kind::Str, 2, 0}}},                                       // openat
++    {87, {{Kind::Str, 1, 0}}},                                        // unlink
++    {263, {{Kind::Str, 2, 0}}},                                       // unlinkat
++    {319, {{Kind::Str, 1, 0}}},                                       // memfd_create
++    {21, {{Kind::Str, 1, 0}}},                                        // access
++    {269, {{Kind::Str, 2, 0}}},                                       // faccessat
++    {439, {{Kind::Str, 2, 0}}},                                       // faccessat2
++    {4, {{Kind::Str, 1, 0}, {Kind::BufWFixed, 2, StatSize}}},         // stat
++    {6, {{Kind::Str, 1, 0}, {Kind::BufWFixed, 2, StatSize}}},         // lstat
++    {5, {{Kind::BufWFixed, 2, StatSize}}},                            // fstat
++    {262, {{Kind::Str, 2, 0}, {Kind::BufWFixed, 3, StatSize}}},       // newfstatat
++    {89, {{Kind::Str, 1, 0}, {Kind::BufW, 2, 3}}},                    // readlink
++    {267, {{Kind::Str, 2, 0}, {Kind::BufW, 3, 4}}},                   // readlinkat
++    {318, {{Kind::BufW, 1, 2}}},                                      // getrandom
++    {28, {{Kind::Range, 1, 2}}},                                      // madvise
++    {26, {{Kind::Range, 1, 2}}},                                      // msync
++    {27, {{Kind::RangeVecW, 1, 2}}},                                  // mincore (vector in arg 3)
++    {149, {{Kind::Range, 1, 2}}},                                     // mlock
++    {150, {{Kind::Range, 1, 2}}},                                     // munlock
++    {325, {{Kind::Range, 1, 2}}},                                     // mlock2
++  };
++
++  // Syscalls whose arguments are addresses handled elsewhere or numbers that may legitimately name a window address.
++  constexpr uint64_t PassThrough[] = {
++    9,   // mmap: GuestMmap
++    10,  // mprotect: GuestMprotect
++    11,  // munmap: GuestMunmap
++    25,  // mremap: GuestMremap
++    101, // ptrace: addresses in the tracee
++    157, // prctl: PR_SET_SYSCALL_USER_DISPATCH takes the window start as a number
++  };
++} // namespace
++
++namespace {
++  // Lock held. Returns true when the syscall must not run.
++  bool TranslateLocked(const SyscallSpec* Spec, uint32_t NumArgs, uint64_t* Args, SyscallBounce& Bounce, uint64_t& Result, uint64_t& InvalidateG,
++                       uint64_t& InvalidateSize) {
++  bool Handled[7] {};
++  int PathSlot = 0;
++  if (Spec) {
++    for (auto& A : Spec->Args) {
++      if (A.K == Kind::None || !InWindow(Args[A.Arg])) {
++        continue;
++      }
++      const uint64_t G = Args[A.Arg];
++      Handled[A.Arg] = true;
++      switch (A.K) {
++      case Kind::BufR:
++      case Kind::BufW:
++      case Kind::BufWFixed: {
++        const bool Write = A.K != Kind::BufR;
++        const uint64_t Len = A.K == Kind::BufWFixed ? A.Len : Args[A.Len];
++        if (Len == 0) {
++          // Nothing is accessed; the kernel still sees a valid address for a mapped page.
++          if (auto P = Find(G)) {
++            Args[A.Arg] = P->H + (G & ~PageMask);
++          }
++          break;
++        }
++        const uint64_t H = ContiguousHost(G, Len, !Write, Write);
++        if (!H) {
++          StatSyscallEFault.fetch_add(1, std::memory_order_relaxed);
++          Result = -EFAULT;
++          return true;
++        }
++        if (Write && RangeHasCode(G, Len)) {
++          InvalidateG = G;
++          InvalidateSize = Len;
++        }
++        Args[A.Arg] = H;
++        break;
++      }
++      case Kind::Str: {
++        char* Out = Bounce.Path[PathSlot++];
++        size_t i = 0;
++        for (;; ++i) {
++          if (i == sizeof(Bounce.Path[0])) {
++            Result = -ENAMETOOLONG;
++            return true;
++          }
++          auto P = Find(G + i);
++          if (!P || !GuestReadable(P->Prot)) {
++            StatSyscallEFault.fetch_add(1, std::memory_order_relaxed);
++            Result = -EFAULT;
++            return true;
++          }
++          Out[i] = *reinterpret_cast<const char*>(P->H + ((G + i) & ~PageMask));
++          if (Out[i] == 0) {
++            break;
++          }
++        }
++        Args[A.Arg] = reinterpret_cast<uint64_t>(Out);
++        break;
++      }
++      case Kind::Range:
++      case Kind::RangeVecW: {
++        const uint64_t Len = Args[A.Len];
++        if (G & ~PageMask) {
++          Result = -EINVAL;
++          return true;
++        }
++        const uint64_t H = ContiguousHost(G, Len ? Len : 1, false, false);
++        if (!H) {
++          Result = -ENOMEM;
++          return true;
++        }
++        Args[A.Arg] = H;
++        if (A.K == Kind::RangeVecW && InWindow(Args[3])) {
++          const uint64_t VecLen = (Len + PageSize - 1) / PageSize;
++          const uint64_t VH = ContiguousHost(Args[3], VecLen, false, true);
++          if (!VH) {
++            Result = -EFAULT;
++            return true;
++          }
++          Handled[3] = true;
++          Args[3] = VH;
++        }
++        break;
++      }
++      case Kind::None: break;
++      }
++    }
++  }
++
++  // Any other argument that points into a live alias page: FEX's own handlers would dereference it on the host.
++  for (uint32_t i = 1; i <= NumArgs; ++i) {
++    if (!Handled[i] && InWindow(Args[i]) && Find(Args[i])) {
++      StatSyscallEFault.fetch_add(1, std::memory_order_relaxed);
++      Result = -EFAULT;
++      return true;
++    }
++  }
++  return false;
++  }
++} // namespace
++
++bool TranslateSyscallArgs(FEXCore::Core::InternalThreadState* Thread, uint64_t Nr, uint32_t NumArgs, uint64_t* Args, SyscallBounce& Bounce,
++                          uint64_t& Result) {
++  if (!IsEnabled || LivePages.load(std::memory_order_relaxed) == 0) {
++    return false;
++  }
++  // Registers past the syscall's own arguments hold whatever the caller left there.
++  NumArgs = NumArgs > 6 ? 0 : NumArgs;
++  bool Any = false;
++  for (uint32_t i = 1; i <= NumArgs; ++i) {
++    Any |= InWindow(Args[i]);
++  }
++  if (!Any) {
++    return false;
++  }
++  for (auto P : PassThrough) {
++    if (P == Nr) {
++      return false;
++    }
++  }
++
++  const SyscallSpec* Spec = nullptr;
++  for (auto& S : Covered) {
++    if (S.Nr == Nr) {
++      Spec = &S;
++      break;
++    }
++  }
++
++  uint64_t InvalidateG = 0, InvalidateSize = 0;
++  {
++    LockGuard lk;
++    if (TranslateLocked(Spec, NumArgs, Args, Bounce, Result, InvalidateG, InvalidateSize)) {
++      return true;
++    }
++  }
++  StatSyscalls.fetch_add(1, std::memory_order_relaxed);
++  if (InvalidateSize) {
++    // The kernel writes the backing directly: translated code from those pages is dropped first, as
++    // PrepareGuestBufferForKernelWrite does for ordinary pages.
++    InvalidateCode(Thread, InvalidateG, InvalidateSize);
++  }
++  return false;
++}
++
++void PrintStats() {
++  if (!Debug) {
++    return;
++  }
++  char Msg[320];
++  snprintf(Msg, sizeof(Msg),
++           "FEX highva: pid %d traps %lu emulated %lu denied %lu code-reads %lu syscalls-translated %lu syscalls-efault %lu maps %lu "
++           "live-pages %u\n",
++           static_cast<int>(::getpid()), StatTraps.load(), StatEmulated.load(), StatDenied.load(), StatCodeReads.load(),
++           StatSyscalls.load(), StatSyscallEFault.load(), StatMaps.load(), LivePages.load());
++  RawLog(Msg);
++}
++} // namespace FEX::HLE::HighVA
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/HighVAAlias.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/HighVAAlias.h
+new file mode 100644
+index 000000000..0134cc13c
+--- /dev/null
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/HighVAAlias.h
+@@ -0,0 +1,73 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++
++/*
++ * High guest addresses on hosts with a smaller user address space (AArch64 with 39-bit VA: user memory ends at
++ * 0x80'0000'0000).
++ *
++ * A fixed anonymous private guest mapping inside the window [WindowStart, WindowEnd) gets host backing memory H below
++ * the host limit, page by page; the guest only ever sees its own address G, which stays unmapped on the host:
++ * - data accesses from translated code fault with the exact address and are emulated against H (TryHandleFault);
++ * - the frontend decoder reads guest code through ReadCode;
++ * - syscall pointer arguments that point into the window are translated or bounced (TranslateSyscallArgs);
++ * - mmap/munmap/mprotect/mremap of window pages are handled here and tracked in VMATracking with the guest address.
++ *
++ * The table is a plain in-process array, so fork() inherits it together with the copy-on-write backing, and exec()
++ * starts with an empty one.
++ */
++
++#include <cstddef>
++#include <cstdint>
++#include <sys/types.h>
++
++namespace FEXCore::Core {
++struct InternalThreadState;
++}
++
++namespace FEX::HLE::HighVA {
++constexpr uint64_t WindowStart = 0x7000'0000'0000ULL;
++constexpr uint64_t WindowEnd = 0x7010'0000'0000ULL;
++constexpr size_t MaxPages = 64;
++
++// Reads the configuration; the window is only active when enabled and the host user address space is below 47 bits.
++void Init();
++
++bool Enabled();
++
++// True when [Addr, Addr + Length) intersects the window (and the window is active).
++bool TouchesWindow(uint64_t Addr, uint64_t Length);
++
++// True when [Addr, Addr + Length) lies wholly inside the window (and the window is active).
++bool InsideWindow(uint64_t Addr, uint64_t Length);
++
++// True when the page holding Addr is a live alias page.
++bool IsAliased(uint64_t Addr);
++
++// Memory management. Each returns the syscall result (a guest address or -errno).
++uint64_t Mmap(uint64_t Addr, uint64_t Length, int Prot, int Flags, int FD, off_t Offset);
++uint64_t Munmap(uint64_t Addr, uint64_t Length);
++uint64_t Mprotect(uint64_t Addr, uint64_t Length, int Prot);
++// OldProt is the guest protection of a low mapping moved into the window.
++uint64_t Mremap(uint64_t OldAddr, uint64_t OldSize, uint64_t NewSize, int Flags, uint64_t NewAddr, int OldProt);
++
++// Frontend code fetch: copies guest code bytes from the backing. False if any byte is not readable alias memory.
++bool ReadCode(uint64_t GuestAddr, void* Dest, size_t Size);
++
++// Host SIGSEGV/SIGBUS for a fault address in the window. Emulates the faulting load/store when the PC is in translated
++// code and the guest protection allows the access. A denied access to a live page gets si_code SEGV_ACCERR and is left
++// to the normal guest delivery. Returns true when handled.
++bool TryHandleFault(FEXCore::Core::InternalThreadState* Thread, int Signal, void* Info, void* UContext, bool PCInJIT);
++
++struct SyscallBounce {
++  char Path[2][4097];
++};
++
++// Rewrites pointer arguments of covered syscalls that point into live alias pages. Returns true when the syscall must
++// not run; Result then holds its return value (-EFAULT and friends).
++// NumArgs is the syscall's argument count: registers past it are not arguments.
++bool TranslateSyscallArgs(FEXCore::Core::InternalThreadState* Thread, uint64_t Nr, uint32_t NumArgs, uint64_t* Args, SyscallBounce& Bounce,
++                          uint64_t& Result);
++
++// One log line with the counters, on stderr, when FEX_HIGHVADEBUG is set.
++void PrintStats();
++} // namespace FEX::HLE::HighVA
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
+index 21149d895..9d5041c44 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
+@@ -7,6 +7,7 @@ $end_info$
+ */
+ 
+ #include "LinuxSyscalls/SignalDelegator.h"
++#include "LinuxSyscalls/HighVAAlias.h"
+ #include "LinuxSyscalls/Syscalls.h"
+ #include "LinuxSyscalls/PtraceEmu.h"
+ #include "LinuxSyscalls/SignalTrace.h"
+@@ -1196,6 +1197,11 @@ SignalDelegator::SignalDelegator(FEXCore::Context::Context* _CTX, const std::str
+     }
+     siginfo_t* info = reinterpret_cast<siginfo_t*>(_info);
+ 
++    if (HighVA::TouchesWindow(reinterpret_cast<uint64_t>(info->si_addr), 1)) {
++      // An unaligned atomic on a high alias page: the alignment handlers would dereference the guest address.
++      return HighVA::TryHandleFault(Thread, Signal, _info, ucontext, true);
++    }
++
+     if (info->si_code != BUS_ADRALN) {
+       // This only handles alignment problems
+       return false;
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+index 8ab501791..118ce113d 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+@@ -18,6 +18,7 @@ $end_info$
+ #include "LinuxSyscalls/PtraceEmu.h"
+ #include <limits.h>
+ #include "LinuxSyscalls/Syscalls.h"
++#include "LinuxSyscalls/HighVAAlias.h"
+ #include "LinuxSyscalls/Syscalls/Thread.h"
+ #include "LinuxSyscalls/Utils/Threads.h"
+ #include "LinuxSyscalls/x32/Syscalls.h"
+@@ -828,6 +829,12 @@ SyscallHandler::SyscallHandler(FEXCore::Context::Context* _CTX, FEX::HLE::Signal
+ 
+   SignalDelegation->RegisterHostSignalHandler(SIGSEGV, HandleSegfault, true);
+ 
++  HighVA::Init();
++  if (HighVA::Enabled()) {
++    HighVAWindowBase = HighVA::WindowStart;
++    HighVAWindowSize = HighVA::WindowEnd - HighVA::WindowStart;
++  }
++
+   // A guest `int3` is a host SIGTRAP. Install FEX's handler even when the guest registered none, so a ptrace
+   // tracer's breakpoint can be turned into an emulated signal-delivery stop (see PtraceEmu.h) instead of the
+   // host kernel's default action.
+@@ -908,29 +915,35 @@ void SyscallHandler::HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame, uint
+ 
+   auto& Def = Definitions[SyscallNum];
+   uint64_t Result {};
+-  switch (Def.NumArgs) {
+-  case 0: Result = std::invoke(Def.Ptr0, Frame); break;
+-  case 1: Result = std::invoke(Def.Ptr1, Frame, GetArg(Is64Bit, Frame, 1)); break;
+-  case 2: Result = std::invoke(Def.Ptr2, Frame, GetArg(Is64Bit, Frame, 1), GetArg(Is64Bit, Frame, 2)); break;
+-  case 3: Result = std::invoke(Def.Ptr3, Frame, GetArg(Is64Bit, Frame, 1), GetArg(Is64Bit, Frame, 2), GetArg(Is64Bit, Frame, 3)); break;
+-  case 4:
+-    Result =
+-      std::invoke(Def.Ptr4, Frame, GetArg(Is64Bit, Frame, 1), GetArg(Is64Bit, Frame, 2), GetArg(Is64Bit, Frame, 3), GetArg(Is64Bit, Frame, 4));
+-    break;
+-  case 5:
+-    Result = std::invoke(Def.Ptr5, Frame, GetArg(Is64Bit, Frame, 1), GetArg(Is64Bit, Frame, 2), GetArg(Is64Bit, Frame, 3),
+-                         GetArg(Is64Bit, Frame, 4), GetArg(Is64Bit, Frame, 5));
+-    break;
+-  case 6:
+-    Result = std::invoke(Def.Ptr6, Frame, GetArg(Is64Bit, Frame, 1), GetArg(Is64Bit, Frame, 2), GetArg(Is64Bit, Frame, 3),
+-                         GetArg(Is64Bit, Frame, 4), GetArg(Is64Bit, Frame, 5), GetArg(Is64Bit, Frame, 6));
+-    break;
+-  // for missing syscalls
+-  case 255: Result = std::invoke(Def.Ptr1, Frame, GetArg(Is64Bit, Frame, 0)); break;
+-  default:
+-    LOGMAN_MSG_A_FMT("Unhandled syscall: {}", GetArg(Is64Bit, Frame, 0));
+-    Result = -ENOSYS;
+-    break;
++  uint64_t A[7];
++  for (size_t i = 0; i < 7; ++i) {
++    A[i] = GetArg(Is64Bit, Frame, i);
++  }
++  // Pointer arguments into high alias pages are translated in this copy only; the guest registers keep the guest
++  // addresses (signal frames and ptrace stops see those).
++  HighVA::SyscallBounce* Bounce = nullptr;
++  bool Skip = false;
++  if (Is64Bit && HighVA::Enabled()) [[unlikely]] {
++    static thread_local HighVA::SyscallBounce ThreadBounce;
++    Bounce = &ThreadBounce;
++    Skip = HighVA::TranslateSyscallArgs(Frame->Thread, SyscallNum, Def.NumArgs, A, *Bounce, Result);
++  }
++  if (!Skip) {
++    switch (Def.NumArgs) {
++    case 0: Result = std::invoke(Def.Ptr0, Frame); break;
++    case 1: Result = std::invoke(Def.Ptr1, Frame, A[1]); break;
++    case 2: Result = std::invoke(Def.Ptr2, Frame, A[1], A[2]); break;
++    case 3: Result = std::invoke(Def.Ptr3, Frame, A[1], A[2], A[3]); break;
++    case 4: Result = std::invoke(Def.Ptr4, Frame, A[1], A[2], A[3], A[4]); break;
++    case 5: Result = std::invoke(Def.Ptr5, Frame, A[1], A[2], A[3], A[4], A[5]); break;
++    case 6: Result = std::invoke(Def.Ptr6, Frame, A[1], A[2], A[3], A[4], A[5], A[6]); break;
++    // for missing syscalls
++    case 255: Result = std::invoke(Def.Ptr1, Frame, A[0]); break;
++    default:
++      LOGMAN_MSG_A_FMT("Unhandled syscall: {}", A[0]);
++      Result = -ENOSYS;
++      break;
++    }
+   }
+ #ifdef DEBUG_STRACE
+   Strace(Frame, Result);
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h
+index 8c0b83993..65192da49 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h
+@@ -292,6 +292,7 @@ public:
+   static void InvalidateWrittenCodePage(FEXCore::Core::InternalThreadState* Thread, uint64_t FaultBase, uint64_t EntryBase,
+                                         const FEX::HLE::VMATracking::VMAEntry& Mapping);
+   void MarkGuestExecutableRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) override;
++  bool ReadHighVAGuestCode(uint64_t GuestAddr, void* Dest, size_t Size) override;
+   bool IsSMCHotPage(uint64_t Address) override;
+ 
+   // SMCChecks=mtrack write-protects pages that hold translated code and relies on SIGSEGV to notice a write. A host
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
+index 6d1b97af2..08188d367 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
+@@ -21,6 +21,7 @@ $end_info$
+ 
+ #include "LinuxSyscalls/Syscalls.h"
+ #include "LinuxSyscalls/SignalDelegator.h"
++#include "LinuxSyscalls/HighVAAlias.h"
+ 
+ #include <FEXCore/Debug/InternalThreadState.h>
+ #include <FEXCore/Utils/LogManager.h>
+@@ -30,6 +31,10 @@ $end_info$
+ #include <FEXHeaderUtils/Filesystem.h>
+ #include <Linux/Utils/ELFParser.h>
+ 
++#ifndef MAP_FIXED_NOREPLACE
++#define MAP_FIXED_NOREPLACE 0x100000
++#endif
++
+ namespace FEX::HLE {
+ static void HandleSegfaultForCodeCacheFinalization(FEXCore::Core::InternalThreadState& Thread, FEXCore::MappedCodeCacheFile& Code,
+                                                    uintptr_t FaultAddress) {
+@@ -89,6 +94,13 @@ void SyscallHandler::InvalidateWrittenCodePage(FEXCore::Core::InternalThreadStat
+ bool SyscallHandler::HandleSegfault(FEXCore::Core::InternalThreadState* Thread, int Signal, void* info, void* ucontext) {
+   const auto FaultAddress = (uintptr_t)((siginfo_t*)info)->si_addr;
+ 
++  if (HighVA::TouchesWindow(FaultAddress, 1)) {
++    // Alias pages are never mapped at their guest address: emulate the access, or leave it to guest delivery. A fault
++    // here is never an SMC write-protection fault.
++    const bool PCInJIT = Thread->CTX->IsAddressInCodeBuffer(Thread, ArchHelpers::Context::GetPc(ucontext));
++    return HighVA::TryHandleFault(Thread, Signal, info, ucontext, PCInJIT);
++  }
++
+   auto ThreadObject = FEX::HLE::ThreadManager::GetStateObjectFromFEXCoreThread(Thread);
+   auto CallRetStackInfo = ThreadObject->GetCallRetStackInfo();
+   if (FaultAddress >= CallRetStackInfo.AllocationBase && FaultAddress < CallRetStackInfo.AllocationEnd) {
+@@ -187,6 +199,10 @@ void SyscallHandler::PrepareGuestBufferForKernelWrite(FEXCore::Core::InternalThr
+     if (!Mapping.Prot.Writable || !(Mapping.Prot.Executable || Mapping.Flags.Shared)) [[likely]] {
+       continue;
+     }
++    if (HighVA::TouchesWindow(Entry->first, Mapping.Length)) {
++      // Alias pages are not write-protected; HighVA::TranslateSyscallArgs invalidates their code.
++      continue;
++    }
+     const uint64_t From = std::max(Start, Entry->first);
+     const uint64_t To = std::min(End, Entry->first + Mapping.Length);
+     if (Mapping.Flags.Shared) {
+@@ -204,6 +220,10 @@ void SyscallHandler::PrepareGuestBufferForKernelWrite(FEXCore::Core::InternalThr
+   }
+ }
+ 
++bool SyscallHandler::ReadHighVAGuestCode(uint64_t GuestAddr, void* Dest, size_t Size) {
++  return HighVA::ReadCode(GuestAddr, Dest, Size);
++}
++
+ bool SyscallHandler::IsSMCHotPage(uint64_t Address) {
+   return SMCHotPages.IsHot(Address);
+ }
+@@ -217,6 +237,11 @@ void SyscallHandler::MarkGuestExecutableRange(FEXCore::Core::InternalThreadState
+       return;
+     }
+ 
++    if (HighVA::TouchesWindow(Base, Top - Base)) {
++      // Every access to an alias page already traps; emulated stores invalidate the code they overwrite.
++      return;
++    }
++
+     // Hot pages are not write-protected (the JIT verifies their code instead): protect the rest of the range.
+     for (auto Page = Base; Page < Top; Page += FEXCore::Utils::FEX_PAGE_SIZE) {
+       if (SMCHotPages.IsHot(Page)) {
+@@ -413,6 +438,11 @@ void* SyscallHandler::GuestMmap(bool Is64Bit, FEXCore::Core::InternalThreadState
+         return reinterpret_cast<void*>(Result);
+       }
+       LOGMAN_THROW_A_FMT(Is64Bit || (Result >> 32) == 0 || (Result >> 32) == 0xFFFFFFFF, "values must fit to 32 bits");
++    } else if (Is64Bit && (flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) && HighVA::TouchesWindow(reinterpret_cast<uint64_t>(addr), length)) {
++      Result = HighVA::Mmap(reinterpret_cast<uint64_t>(addr), length, prot, flags, fd, offset);
++      if (FEX::HLE::HasSyscallError(Result)) {
++        return reinterpret_cast<void*>(Result);
++      }
+     } else {
+       Result = reinterpret_cast<uint64_t>(::mmap(reinterpret_cast<void*>(addr), length, prot, flags, fd, offset));
+       if (Result == ~0ULL) {
+@@ -467,10 +497,17 @@ uint64_t SyscallHandler::GuestMunmap(bool Is64Bit, FEXCore::Core::InternalThread
+       if (Addr > X86_64TaskSizeMax || Size > X86_64TaskSizeMax - Addr || (length != 0 && Size == 0)) {
+         return -EINVAL;
+       }
+-      // An x86-64 range is not confined to either side of 4GB and may be mostly holes: the kernel takes all of it.
+-      Result = ::munmap(addr, length);
+-      if (Result == -1) {
+-        return -errno;
++      if (HighVA::InsideWindow(Addr, Size)) {
++        Result = HighVA::Munmap(Addr, length);
++        if (FEX::HLE::HasSyscallError(Result)) {
++          return Result;
++        }
++      } else {
++        // An x86-64 range is not confined to either side of 4GB and may be mostly holes: the kernel takes all of it.
++        Result = ::munmap(addr, length);
++        if (Result == -1) {
++          return -errno;
++        }
+       }
+       if (reinterpret_cast<uintptr_t>(addr) < 0x1'0000'0000ULL) {
+         // MAP_32BIT mappings come from the 32-bit allocator, which has to learn that their pages are free again.
+@@ -496,7 +533,20 @@ uint64_t SyscallHandler::GuestMremap(bool Is64Bit, FEXCore::Core::InternalThread
+ 
+   {
+     auto lk = FEXCore::GuardSignalDeferringSection(VMATracking.Mutex, Thread);
+-    if (Is64Bit) {
++    if (Is64Bit && (HighVA::TouchesWindow(reinterpret_cast<uint64_t>(old_address), old_size ? old_size : 1) ||
++                    ((flags & MREMAP_FIXED) && HighVA::TouchesWindow(reinterpret_cast<uint64_t>(new_address), new_size)))) {
++      int OldProt = PROT_NONE;
++      if (auto Old = VMATracking.FindVMAEntry(reinterpret_cast<uint64_t>(old_address)); Old != VMATracking.VMAs.end()) {
++        OldProt = (Old->second.Prot.Readable ? PROT_READ : 0) | (Old->second.Prot.Writable ? PROT_WRITE : 0) |
++                  (Old->second.Prot.Executable ? PROT_EXEC : 0);
++      } else {
++        return -EFAULT;
++      }
++      Result = HighVA::Mremap(reinterpret_cast<uint64_t>(old_address), old_size, new_size, flags, reinterpret_cast<uint64_t>(new_address), OldProt);
++      if (FEX::HLE::HasSyscallError(Result)) {
++        return Result;
++      }
++    } else if (Is64Bit) {
+       Result = reinterpret_cast<uint64_t>(::mremap(old_address, old_size, new_size, flags, new_address));
+       if (Result == -1) {
+         return -errno;
+@@ -571,6 +621,20 @@ int SyscallHandler::OpenCodeMapFile() {
+ uint64_t SyscallHandler::GuestMprotect(FEXCore::Core::InternalThreadState* Thread, void* addr, size_t len, int prot) {
+   uint64_t Result {};
+ 
++  if (HighVA::TouchesWindow(reinterpret_cast<uint64_t>(addr), len ? len : 1)) {
++    {
++      auto lk = FEXCore::GuardSignalDeferringSection(VMATracking.Mutex, Thread);
++      Result = HighVA::Mprotect(reinterpret_cast<uint64_t>(addr), len, prot);
++      if (FEX::HLE::HasSyscallError(Result)) {
++        return Result;
++      }
++      TrackMprotect(Thread, addr, len, prot);
++    }
++    // Alias pages never become SMC-hot: the JIT would verify their code with loads that all trap.
++    InvalidateCodeRangeIfNecessary(Thread, reinterpret_cast<uint64_t>(addr), len, false);
++    return Result;
++  }
++
+   {
+     auto lk = FEXCore::GuardSignalDeferringSection(VMATracking.Mutex, Thread);
+ 
+-- 
+2.43.0
+

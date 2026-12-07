@@ -1,0 +1,884 @@
+From ec6c0df43089d39d92521ee6a62a029e2dbd7d1e Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Mon, 23 Nov 2026 09:10:41 +0530
+Subject: [PATCH 03/14] proc: list only tracked guest mappings in
+ /proc/<pid>/maps below 48-bit host VA
+
+On a 39-bit host FEX, the AArch64 loader and libc and FEX's memory all lie
+below the 2^47 cutoff and were listed; EAC's launcher looks up "libc" by
+name in its tracee's maps. FEX_PROCMAPSFILTER (default 1: guest ranges
+below 48-bit host VA). Needs the sidecar directory commit.
+
+From a716f301c.
+---
+ .../Source/Interface/Config/Config.json.in    |  12 +
+ Source/Tools/LinuxEmulation/CMakeLists.txt    |   1 +
+ .../EmulatedFiles/EmulatedFiles.cpp           | 160 ++++++--
+ .../LinuxSyscalls/GuestMaps.cpp               | 386 ++++++++++++++++++
+ .../LinuxEmulation/LinuxSyscalls/GuestMaps.h  |  77 ++++
+ .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp |  11 +
+ .../LinuxSyscalls/Syscalls/Thread.cpp         |   2 +
+ .../LinuxSyscalls/SyscallsVMATracking.cpp     |   4 +
+ .../Tools/LinuxEmulation/VDSO_Emulation.cpp   |   5 +
+ 9 files changed, 634 insertions(+), 24 deletions(-)
+ create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestMaps.cpp
+ create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/GuestMaps.h
+
+diff --git a/FEXCore/Source/Interface/Config/Config.json.in b/FEXCore/Source/Interface/Config/Config.json.in
+index 65476e25e..202cbe638 100644
+--- a/FEXCore/Source/Interface/Config/Config.json.in
++++ b/FEXCore/Source/Interface/Config/Config.json.in
+@@ -790,6 +790,18 @@
+           "Override for a FEXServer socket path. Only useful for chroots."
+         ]
+       },
++      "ProcMapsFilter": {
++        "Type": "uint32",
++        "Default": "1",
++        "AffectsCodeGen": "false",
++        "Desc": [
++          "What /proc/<pid>/maps (and task/<tid>/maps) shows the emulated process:",
++          "\t0: the host file unchanged (FEX's own and the host libraries' mappings included)",
++          "\t1: default: on a host with 48-bit or larger VA the lines below the x86-64 user limit (2^47 - 4096);",
++          "\t   below 48-bit VA only the ranges FEX tracks as guest mappings (published per process in SidecarDir)",
++          "\t2: only the tracked guest ranges, on any host"
++        ]
++      },
+       "SidecarDir": {
+         "Type": "str",
+         "Default": "",
+diff --git a/Source/Tools/LinuxEmulation/CMakeLists.txt b/Source/Tools/LinuxEmulation/CMakeLists.txt
+index 33a6e54db..e9f61e3f6 100644
+--- a/Source/Tools/LinuxEmulation/CMakeLists.txt
++++ b/Source/Tools/LinuxEmulation/CMakeLists.txt
+@@ -10,6 +10,7 @@ add_library(LinuxEmulation STATIC
+   LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
+   LinuxSyscalls/FaultSafeUserMemAccess.cpp
+   LinuxSyscalls/FileManagement.cpp
++  LinuxSyscalls/GuestMaps.cpp
+   LinuxSyscalls/PtraceEmu.cpp
+   LinuxSyscalls/SamplingProfiler.cpp
+   LinuxSyscalls/Sidecar.cpp
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
+index 1004376bb..5509f5b34 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
+@@ -10,6 +10,7 @@ $end_info$
+ 
+ #include "Common/CPUInfo.h"
+ #include "Common/FDUtils.h"
++#include "LinuxSyscalls/GuestMaps.h"
+ #include "LinuxSyscalls/PtraceEmu.h"
+ #include "LinuxSyscalls/Syscalls.h"
+ #include "LinuxSyscalls/EmulatedFiles/EmulatedFiles.h"
+@@ -25,6 +26,7 @@ $end_info$
+ 
+ #include <git_version.h>
+ 
++#include <algorithm>
+ #include <cctype>
+ #include <cstdlib>
+ #include <cstring>
+@@ -35,6 +37,7 @@ $end_info$
+ #include <system_error>
+ #include <unistd.h>
+ #include <utility>
++#include <vector>
+ 
+ namespace FEX::EmulatedFile {
+ /**
+@@ -612,20 +615,59 @@ EmulatedFDManager::EmulatedFDManager(FEXCore::Context::Context* ctx)
+ 
+ EmulatedFDManager::~EmulatedFDManager() {}
+ 
+-// "/proc/<pid>/maps" of any process, or "/proc/self/maps". Lookups use the path of the opened fd, so a
+-// "/proc/self/maps" open arrives here in its "/proc/<pid>/maps" form.
+-static bool IsProcMapsPath(const char* Path) {
++// "/proc/<pid>/maps" of any process, "/proc/self/maps", or "/proc/<pid>/task/<tid>/maps". Lookups use the path of the
++// opened fd, so a "/proc/self/..." or "/proc/thread-self/maps" open arrives here in its numeric form. Returns the
++// process component (a pid, or a tid when a thread is named directly as /proc/<tid>/maps), 0 if the path is no maps file.
++static pid_t ProcMapsPathPid(const char* Path) {
+   if (strncmp(Path, "/proc/", 6) != 0) {
+-    return false;
++    return 0;
+   }
+   const char* P = Path + 6;
+-  if (!isdigit(*P)) {
+-    return strcmp(P, "self/maps") == 0;
++  pid_t Pid = 0;
++  if (strncmp(P, "self/", 5) == 0) {
++    Pid = ::getpid();
++    P += 4;
++  } else {
++    if (!isdigit(*P)) {
++      return 0;
++    }
++    while (isdigit(*P)) {
++      Pid = Pid * 10 + (*P - '0');
++      ++P;
++    }
+   }
+-  while (isdigit(*P)) {
+-    ++P;
++  if (strncmp(P, "/task/", 6) == 0) {
++    P += 6;
++    if (!isdigit(*P)) {
++      return 0;
++    }
++    while (isdigit(*P)) {
++      ++P;
++    }
+   }
+-  return strcmp(P, "/maps") == 0;
++  return strcmp(P, "/maps") == 0 ? Pid : 0;
++}
++
++// The thread group of `Id` (a thread's maps are its process's maps).
++static pid_t ThreadGroupOf(pid_t Id) {
++  if (Id == ::getpid()) {
++    return Id;
++  }
++  char Path[64];
++  snprintf(Path, sizeof(Path), "/proc/%d/status", Id);
++  const int FD = ::open(Path, O_RDONLY | O_CLOEXEC);
++  if (FD < 0) {
++    return Id;
++  }
++  char Buf[4096];
++  const ssize_t Len = ::read(FD, Buf, sizeof(Buf) - 1);
++  ::close(FD);
++  if (Len <= 0) {
++    return Id;
++  }
++  Buf[Len] = 0;
++  const char* Tag = strstr(Buf, "\nTgid:");
++  return Tag ? static_cast<pid_t>(strtol(Tag + 6, nullptr, 10)) : Id;
+ }
+ 
+ int32_t EmulatedFDManager::Open(const char* pathname, int flags, uint32_t mode) {
+@@ -635,7 +677,7 @@ int32_t EmulatedFDManager::Open(const char* pathname, int flags, uint32_t mode)
+   }
+ 
+   if (Creator == FDReadCreators.end()) {
+-    if (pathname && IsProcMapsPath(pathname)) {
++    if (pathname && FEX::HLE::GuestMaps::Mode() != FEX::HLE::GuestMaps::FilterMode::None && ProcMapsPathPid(pathname)) {
+       return ProcMaps(CTX, AT_FDCWD, pathname, flags, mode);
+     }
+     return -1;
+@@ -644,6 +686,64 @@ int32_t EmulatedFDManager::Open(const char* pathname, int flags, uint32_t mode)
+   return Creator->second(CTX, AT_FDCWD, pathname, flags, mode);
+ }
+ 
++// Appends the parts of the host maps lines `In` that lie inside the sorted, disjoint `Guest` ranges. A line wholly
++// inside is copied unchanged; a clipped one gets its new bounds and, if file-backed, the file offset of its new start,
++// with the name kept in the same column.
++static void AppendGuestLines(const fextl::string& In, const std::vector<FEX::HLE::GuestMaps::Range>& Guest, fextl::string& Out) {
++  size_t Pos = 0;
++  auto G = Guest.begin();
++  while (Pos < In.size()) {
++    const size_t Eol = In.find('\n', Pos);
++    const size_t End = Eol == fextl::string::npos ? In.size() : Eol + 1;
++    const char* Line = In.c_str() + Pos;
++    char* Cursor = nullptr;
++    const uint64_t Start = strtoull(Line, &Cursor, 16);
++    const uint64_t Stop = *Cursor == '-' ? strtoull(Cursor + 1, &Cursor, 16) : 0;
++    const size_t RestPos = Cursor - In.c_str(); // " perms offset dev inode [name]\n"
++    Pos = End;
++    if (Stop <= Start) {
++      continue;
++    }
++    // Lines are in address order, so the guest cursor only moves forward.
++    while (G != Guest.end() && G->End <= Start) {
++      ++G;
++    }
++    for (auto R = G; R != Guest.end() && R->Start < Stop; ++R) {
++      const uint64_t PieceStart = std::max(Start, R->Start);
++      const uint64_t PieceStop = std::min(Stop, R->End);
++      if (PieceStart == Start && PieceStop == Stop) {
++        Out.append(Line, End - (Line - In.c_str()));
++        continue;
++      }
++      // Clipped: " perms offset dev inode", then the padding and name.
++      char Perms[8] {};
++      unsigned long long Offset = 0, Inode = 0;
++      char Dev[16] {};
++      int Used = 0;
++      if (sscanf(In.c_str() + RestPos, " %7s %llx %15s %llu%n", Perms, &Offset, Dev, &Inode, &Used) != 4) {
++        continue;
++      }
++      if (Inode != 0) {
++        Offset += PieceStart - Start;
++      }
++      const size_t TailPos = RestPos + Used;
++      const size_t NamePos = In.find_first_not_of(' ', TailPos);
++      fextl::string Prefix = fextl::fmt::format("{:08x}-{:08x} {} {:08x} {} {}", PieceStart, PieceStop, Perms, Offset, Dev, Inode);
++      if (NamePos != fextl::string::npos && NamePos < End && In[NamePos] != '\n') {
++        const size_t NameColumn = NamePos - (Line - In.c_str());
++        Prefix.append(NameColumn > Prefix.size() ? NameColumn - Prefix.size() : 1, ' ');
++        Prefix.append(In, NamePos, End - NamePos);
++      } else {
++        Prefix.append(In, TailPos, End - TailPos);
++      }
++      if (Prefix.empty() || Prefix.back() != '\n') {
++        Prefix.push_back('\n');
++      }
++      Out += Prefix;
++    }
++  }
++}
++
+ int32_t EmulatedFDManager::ProcMaps(FEXCore::Context::Context* ctx, int32_t fd, const char* pathname, int32_t flags, mode_t mode) {
+   int HostFD = ::open(pathname, O_RDONLY | O_CLOEXEC);
+   if (HostFD < 0) {
+@@ -667,23 +767,35 @@ int32_t EmulatedFDManager::ProcMaps(FEXCore::Context::Context* ctx, int32_t fd,
+   }
+   ::close(HostFD);
+ 
+-  // On x86-64 every user mapping of a process lies below TASK_SIZE_MAX, (1 << 47) - PAGE_SIZE (the only line above it
+-  // is [vsyscall], which FEX does not provide). Under FEX the host file also lists FEX itself, the AArch64 host
+-  // libraries and the host vdso, all placed above that limit: they are not mappings of the emulated process, and a
+-  // reader that resolves a library by name (e.g. "libc.so.6") would pick the host's AArch64 copy. Drop those lines;
+-  // everything below the limit is passed through unchanged.
+-  constexpr uint64_t X86_64TaskSizeMax = (1ULL << 47) - 4096;
+   fextl::string Out;
+   Out.reserve(In.size());
+-  size_t Pos = 0;
+-  while (Pos < In.size()) {
+-    size_t Eol = In.find('\n', Pos);
+-    const size_t End = Eol == fextl::string::npos ? In.size() : Eol + 1;
+-    const uint64_t Start = strtoull(In.c_str() + Pos, nullptr, 16);
+-    if (Start < X86_64TaskSizeMax) {
+-      Out.append(In, Pos, End - Pos);
++
++  // Below 48-bit host VA FEX's own memory (FEX, the AArch64 host libraries and loader, the host vdso, JIT and allocator
++  // memory) shares the address range with the emulated process, so no address separates the two. Keep only what the
++  // target's VMATracking knows to be guest mappings: each line is clipped to the published guest ranges (the host
++  // kernel can merge a guest mapping with an adjacent FEX one into a single line).
++  std::vector<FEX::HLE::GuestMaps::Range> Guest;
++  if (FEX::HLE::GuestMaps::Mode() == FEX::HLE::GuestMaps::FilterMode::GuestOnly &&
++      FEX::HLE::GuestMaps::Snapshot(ThreadGroupOf(ProcMapsPathPid(pathname)), Guest)) {
++    AppendGuestLines(In, Guest, Out);
++  } else {
++    // On x86-64 every user mapping of a process lies below TASK_SIZE_MAX, (1 << 47) - PAGE_SIZE (the only line above
++    // it is [vsyscall], which FEX does not provide). On a 48-bit or larger host FEX keeps FEX itself, the AArch64 host
++    // libraries and the host vdso above that limit: they are not mappings of the emulated process, and a reader that
++    // resolves a library by name (e.g. "libc.so.6") would pick the host's AArch64 copy. Drop those lines; everything
++    // below the limit is passed through unchanged. This is also the fallback for a target that published no guest
++    // ranges (not a FEX process, or one that could not create its file).
++    constexpr uint64_t X86_64TaskSizeMax = (1ULL << 47) - 4096;
++    size_t Pos = 0;
++    while (Pos < In.size()) {
++      size_t Eol = In.find('\n', Pos);
++      const size_t End = Eol == fextl::string::npos ? In.size() : Eol + 1;
++      const uint64_t Start = strtoull(In.c_str() + Pos, nullptr, 16);
++      if (Start < X86_64TaskSizeMax) {
++        Out.append(In, Pos, End - Pos);
++      }
++      Pos = End;
+     }
+-    Pos = End;
+   }
+ 
+   int NewFD = GenTmpFD(pathname, flags);
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestMaps.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestMaps.cpp
+new file mode 100644
+index 000000000..ce75ed10a
+--- /dev/null
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestMaps.cpp
+@@ -0,0 +1,386 @@
++// SPDX-License-Identifier: MIT
++/*
++$info$
++tags: LinuxSyscalls|GuestMaps
++desc: The set of address ranges the emulated process has mapped, published for /proc/<pid>/maps readers
++$end_info$
++*/
++
++#include "LinuxSyscalls/GuestMaps.h"
++#include "LinuxSyscalls/Sidecar.h"
++#include "LinuxSyscalls/SyscallsVMATracking.h"
++
++#include <FEXCore/Config/Config.h>
++#include <FEXCore/Utils/Allocator.h>
++#include <FEXCore/Utils/SignalScopeGuards.h>
++
++#include <algorithm>
++#include <atomic>
++#include <cerrno>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <fcntl.h>
++#include <sched.h>
++#include <time.h>
++#include <string>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++namespace FEX::HLE::GuestMaps {
++namespace {
++  constexpr uint64_t MagicValue = 0xFE8E'6A95'3A95'0001ULL;
++  constexpr uint32_t VersionValue = 1;
++  // Coalesced ranges, so far fewer than VMAs. The file is sparse: only the pages in use take memory.
++  constexpr uint64_t Capacity = 1ULL << 18;
++
++  struct Header {
++    uint64_t Magic;
++    uint32_t Version;
++    uint32_t Pid;
++    uint64_t StartTime; ///< field 22 of /proc/<pid>/stat: tells a reused pid from the publisher
++    std::atomic<uint64_t> Seq; ///< odd while an update is in progress
++    uint64_t Count;
++    uint64_t Overflow; ///< more ranges than Capacity: readers must not use the table
++    uint64_t Reserved[2];
++  };
++  static_assert(sizeof(Header) == 64);
++  constexpr size_t FileSize = sizeof(Header) + Capacity * sizeof(Range);
++
++  enum class State { Unknown, Active, Off };
++  State Current = State::Unknown;
++  Header* Hdr = nullptr;
++  bool Published = false; // Hdr is the fex-maps-<pid> file, not a private fallback
++  std::vector<Range> Hidden; // see Hide()
++
++  Range* RangesOf(Header* H) {
++    return reinterpret_cast<Range*>(H + 1);
++  }
++  const Range* RangesOf(const Header* H) {
++    return reinterpret_cast<const Range*>(H + 1);
++  }
++
++  std::string FileName(pid_t Pid) {
++    return "fex-maps-" + std::to_string(Pid);
++  }
++
++  uint64_t ReadStartTime(pid_t Pid) {
++    char Path[64];
++    snprintf(Path, sizeof(Path), "/proc/%d/stat", Pid);
++    const int FD = ::open(Path, O_RDONLY | O_CLOEXEC);
++    if (FD < 0) {
++      return 0;
++    }
++    char Buf[1024];
++    const ssize_t Len = ::read(FD, Buf, sizeof(Buf) - 1);
++    ::close(FD);
++    if (Len <= 0) {
++      return 0;
++    }
++    Buf[Len] = 0;
++    // "pid (comm) state ppid ...": comm may contain spaces and parentheses, the fields after the last ')' do not.
++    const char* P = strrchr(Buf, ')');
++    if (!P) {
++      return 0;
++    }
++    ++P;
++    // Fields 3 (state) ... 22 (starttime).
++    for (int Field = 3; Field < 22; ++Field) {
++      while (*P == ' ') {
++        ++P;
++      }
++      while (*P && *P != ' ') {
++        ++P;
++      }
++    }
++    return strtoull(P, nullptr, 10);
++  }
++
++  // Creates this process's file with `Count` ranges. Hdr is only set once the file is complete. Without a usable
++  // sidecar directory the table is kept in private memory: this process's own maps are still filtered, other
++  // processes see it through the 2^47 cutoff.
++  bool Publish(const Range* Src, uint64_t Count) {
++    const pid_t Pid = ::getpid();
++    void* Map = MAP_FAILED;
++    const int FD = Sidecar::Create(FileName(Pid));
++    if (FD >= 0) {
++      if (::ftruncate(FD, FileSize) == 0) {
++        Map = ::mmap(nullptr, FileSize, PROT_READ | PROT_WRITE, MAP_SHARED, FD, 0);
++      }
++      ::close(FD);
++      if (Map == MAP_FAILED) {
++        Sidecar::Remove(FileName(Pid));
++      }
++    }
++    Published = Map != MAP_FAILED;
++    if (Map == MAP_FAILED) {
++      Map = ::mmap(nullptr, FileSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
++    }
++    if (Map == MAP_FAILED) {
++      return false;
++    }
++    auto* H = static_cast<Header*>(Map);
++    H->Version = VersionValue;
++    H->Pid = static_cast<uint32_t>(Pid);
++    H->StartTime = ReadStartTime(Pid);
++    H->Seq.store(0, std::memory_order_relaxed);
++    H->Overflow = Count > Capacity;
++    H->Count = std::min(Count, Capacity);
++    if (H->Count) {
++      memcpy(RangesOf(H), Src, H->Count * sizeof(Range));
++    }
++    std::atomic_thread_fence(std::memory_order_release);
++    H->Magic = MagicValue;
++    Hdr = H;
++    return true;
++  }
++
++  void BeginWrite() {
++    const uint64_t S = Hdr->Seq.load(std::memory_order_relaxed);
++    Hdr->Seq.store(S + 1, std::memory_order_relaxed);
++    std::atomic_thread_fence(std::memory_order_release);
++  }
++
++  void EndWrite() {
++    Hdr->Seq.store(Hdr->Seq.load(std::memory_order_relaxed) + 1, std::memory_order_release);
++  }
++
++  bool CopyFrom(const Header* H, std::vector<Range>& Out) {
++    for (int Try = 0; Try < 100000; ++Try) {
++      const uint64_t S1 = H->Seq.load(std::memory_order_acquire);
++      if (S1 & 1) {
++        if ((Try & 63) == 63) {
++          sched_yield();
++        }
++        continue;
++      }
++      const uint64_t Count = std::min<uint64_t>(H->Count, Capacity);
++      const bool Overflow = H->Overflow;
++      Out.resize(Count);
++      if (Count) {
++        memcpy(Out.data(), RangesOf(H), Count * sizeof(Range));
++      }
++      std::atomic_thread_fence(std::memory_order_acquire);
++      if (H->Seq.load(std::memory_order_relaxed) == S1) {
++        return !Overflow;
++      }
++    }
++    return false;
++  }
++
++  void Insert(uint64_t S, uint64_t E) {
++    Range* R = RangesOf(Hdr);
++    const uint64_t Count = Hdr->Count;
++    // [I, J): the ranges that overlap or touch [S, E).
++    const uint64_t I = std::lower_bound(R, R + Count, S, [](const Range& A, uint64_t V) { return A.End < V; }) - R;
++    const uint64_t J = std::upper_bound(R + I, R + Count, E, [](uint64_t V, const Range& A) { return V < A.Start; }) - R;
++    if (I < J) {
++      S = std::min(S, R[I].Start);
++      E = std::max(E, R[J - 1].End);
++    }
++    const uint64_t NewCount = Count - (J - I) + 1;
++    if (NewCount > Capacity) {
++      Hdr->Overflow = 1;
++      return;
++    }
++    memmove(R + I + 1, R + J, (Count - J) * sizeof(Range));
++    R[I] = {S, E};
++    Hdr->Count = NewCount;
++  }
++
++  void Erase(uint64_t S, uint64_t E) {
++    Range* R = RangesOf(Hdr);
++    const uint64_t Count = Hdr->Count;
++    // [I, J): the ranges that overlap [S, E).
++    const uint64_t I = std::upper_bound(R, R + Count, S, [](uint64_t V, const Range& A) { return V < A.End; }) - R;
++    const uint64_t J = std::lower_bound(R + I, R + Count, E, [](const Range& A, uint64_t V) { return A.Start < V; }) - R;
++    if (I >= J) {
++      return;
++    }
++    Range Pieces[2];
++    uint64_t K = 0;
++    if (R[I].Start < S) {
++      Pieces[K++] = {R[I].Start, S};
++    }
++    if (R[J - 1].End > E) {
++      Pieces[K++] = {E, R[J - 1].End};
++    }
++    const uint64_t NewCount = Count - (J - I) + K;
++    if (NewCount > Capacity) {
++      Hdr->Overflow = 1;
++      return;
++    }
++    memmove(R + I + K, R + J, (Count - J) * sizeof(Range));
++    for (uint64_t P = 0; P < K; ++P) {
++      R[I + P] = Pieces[P];
++    }
++    Hdr->Count = NewCount;
++  }
++
++  uint64_t EndOf(uint64_t Base, uint64_t Length) {
++    return Base + Length < Base ? ~0ULL : Base + Length;
++  }
++} // namespace
++
++FilterMode Mode() {
++  static const FilterMode M = [] {
++    FEX_CONFIG_OPT(ProcMapsFilter, PROCMAPSFILTER);
++    switch (ProcMapsFilter()) {
++    case 0: return FilterMode::None;
++    case 2: return FilterMode::GuestOnly;
++    default:
++      // Below 48 bits FEX's own memory is not above the x86-64 user limit (FEXCore::Allocator only moves it there on
++      // 48-bit and larger hosts).
++      return FEXCore::Allocator::GetHostVABits() < 48 ? FilterMode::GuestOnly : FilterMode::Cutoff;
++    }
++  }();
++  return M;
++}
++
++void Add(uint64_t Base, uint64_t Length) {
++  if (Current == State::Unknown) {
++    Current = (Mode() == FilterMode::GuestOnly && Publish(nullptr, 0)) ? State::Active : State::Off;
++  }
++  if (Current != State::Active || Length == 0) {
++    return;
++  }
++  BeginWrite();
++  Insert(Base, EndOf(Base, Length));
++  EndWrite();
++}
++
++void Remove(uint64_t Base, uint64_t Length) {
++  if (Current != State::Active || Length == 0) {
++    return;
++  }
++  const uint64_t End = EndOf(Base, Length);
++  // Whatever the guest maps or unmaps over a hidden range is the guest's from then on.
++  std::erase_if(Hidden, [&](const Range& H) { return H.Start < End && H.End > Base; });
++  BeginWrite();
++  Erase(Base, End);
++  EndWrite();
++}
++
++void Hide(uint64_t Base, uint64_t Length) {
++  if (Current != State::Active || Length == 0) {
++    return;
++  }
++  Remove(Base, Length);
++  Hidden.push_back({Base, EndOf(Base, Length)});
++}
++
++namespace {
++  // Publishes this process's ranges afresh from its own tracking (VMATracking.Mutex held for writing, or a single
++  // thread). `UnmapOld` only where no other thread can be reading the old table (the fork child); otherwise it stays
++  // mapped (an execve failure: another thread may be inside a self Snapshot).
++  void Rebuild(const VMATracking::VMATracking& Tracking, bool UnmapOld) {
++    if (UnmapOld) {
++      ::munmap(Hdr, FileSize);
++    }
++    Hdr = nullptr;
++    std::vector<Range> Ranges;
++    for (const auto& [Base, VMA] : Tracking.VMAs) {
++      const uint64_t End = EndOf(Base, VMA.Length);
++      if (!Ranges.empty() && Ranges.back().End >= Base) {
++        Ranges.back().End = std::max(Ranges.back().End, End);
++      } else {
++        Ranges.push_back({Base, End});
++      }
++    }
++    Current = Publish(Ranges.data(), Ranges.size()) ? State::Active : State::Off;
++    if (Current == State::Active) {
++      const auto StillHidden = Hidden;
++      for (const auto& H : StillHidden) {
++        Hide(H.Start, H.End - H.Start);
++      }
++    }
++  }
++
++  bool SameExecutable(pid_t Pid) {
++    char Self[512], Other[512], Path[64];
++    snprintf(Path, sizeof(Path), "/proc/%d/exe", Pid);
++    const ssize_t A = ::readlink("/proc/self/exe", Self, sizeof(Self));
++    const ssize_t B = ::readlink(Path, Other, sizeof(Other));
++    return A > 0 && A == B && memcmp(Self, Other, A) == 0;
++  }
++
++  bool ReadPublished(pid_t Tgid, std::vector<Range>& Out) {
++    const int FD = Sidecar::Open(FileName(Tgid), O_RDONLY);
++    if (FD < 0) {
++      return false;
++    }
++    struct stat St {};
++    void* Map = MAP_FAILED;
++    if (::fstat(FD, &St) == 0 && static_cast<uint64_t>(St.st_size) >= FileSize) {
++      Map = ::mmap(nullptr, FileSize, PROT_READ, MAP_SHARED, FD, 0);
++    }
++    ::close(FD);
++    if (Map == MAP_FAILED) {
++      return false;
++    }
++    const auto* H = static_cast<const Header*>(Map);
++    bool Ok = H->Magic == MagicValue && H->Version == VersionValue && H->Pid == static_cast<uint32_t>(Tgid);
++    if (Ok) {
++      std::atomic_thread_fence(std::memory_order_acquire);
++      const uint64_t StartTime = ReadStartTime(Tgid);
++      Ok = StartTime != 0 && H->StartTime == StartTime && CopyFrom(H, Out);
++    }
++    ::munmap(Map, FileSize);
++    return Ok;
++  }
++} // namespace
++
++void OnForkChild(const VMATracking::VMATracking& Tracking) {
++  // The mapping is shared with the parent: rebuild from this process's own tracking, never write the parent's file.
++  if (Current == State::Active) {
++    Rebuild(Tracking, true);
++  }
++}
++
++void BeforeExec() {
++  if (Current == State::Active && Published) {
++    Sidecar::Remove(FileName(::getpid()));
++  }
++}
++
++void AfterFailedExec(VMATracking::VMATracking& Tracking, FEXCore::Core::InternalThreadState* Thread) {
++  if (Current != State::Active || !Published) {
++    return;
++  }
++  const int SavedErrno = errno; // the execve error is the syscall's result
++  {
++    auto lk = FEXCore::GuardSignalDeferringSectionWithFallback(Tracking.Mutex, Thread);
++    Rebuild(Tracking, false);
++  }
++  errno = SavedErrno;
++}
++
++void CleanupForExit() {
++  if (Current == State::Active && Published && Hdr && Hdr->Pid == static_cast<uint32_t>(::getpid())) {
++    Sidecar::Remove(FileName(::getpid()));
++  }
++}
++
++bool Snapshot(pid_t Tgid, std::vector<Range>& Out) {
++  if (Tgid == ::getpid()) {
++    return Current == State::Active && Hdr && CopyFrom(Hdr, Out);
++  }
++  if (ReadPublished(Tgid, Out)) {
++    return true;
++  }
++  if (Current != State::Active || !Published || !SameExecutable(Tgid)) {
++    return false;
++  }
++  // A FEX process between fork and its first publish, or between exec and the new image's: wait for it.
++  for (int Waited = 0; Waited < 250; ++Waited) {
++    const timespec Ms {0, 1000000};
++    nanosleep(&Ms, nullptr);
++    if (ReadPublished(Tgid, Out)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++} // namespace FEX::HLE::GuestMaps
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestMaps.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestMaps.h
+new file mode 100644
+index 000000000..7e26adcbe
+--- /dev/null
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestMaps.h
+@@ -0,0 +1,77 @@
++// SPDX-License-Identifier: MIT
++/*
++$info$
++tags: LinuxSyscalls|GuestMaps
++desc: The set of address ranges the emulated process has mapped, published for /proc/<pid>/maps readers
++$end_info$
++*/
++#pragma once
++
++#include <cstdint>
++#include <sys/types.h>
++#include <vector>
++
++/**
++ * /proc/<pid>/maps under FEX lists the emulated process and FEX itself (FEX binary, AArch64 host libraries, host vdso,
++ * JIT and allocator memory). On a host with a 48-bit or larger address space FEX keeps its own memory above the x86-64
++ * user limit, so a 2^47 cutoff separates the two. Below 48 bits everything shares the same range, so the filter instead
++ * keeps only what VMATracking knows to be guest mappings.
++ *
++ * Every FEX process mirrors the union of its VMATracking ranges into a file in the sidecar directory
++ * (fex-maps-<pid>, Sidecar.h), so a reader can filter the maps of another FEX process too. The file is a sorted array of
++ * coalesced [Start, End) ranges behind a sequence counter; it is updated under VMATracking.Mutex, re-created in a fork
++ * child and by the new image after an exec, and removed at exit_group (a crashed process's file is reaped by the next
++ * process that creates a sidecar file).
++ *
++ * Mode (option ProcMapsFilter, FEX_PROCMAPSFILTER): 0 no filter (the host file), 1 (default) guest ranges on a host
++ * below 48-bit VA and the 2^47 cutoff otherwise, 2 guest ranges on any host.
++ */
++namespace FEXCore::Core {
++struct InternalThreadState;
++}
++
++namespace FEX::HLE::VMATracking {
++struct VMATracking;
++}
++
++namespace FEX::HLE::GuestMaps {
++
++struct Range {
++  uint64_t Start;
++  uint64_t End;
++};
++
++enum class FilterMode {
++  None,      ///< pass the host file through
++  Cutoff,    ///< drop lines at or above x86-64 TASK_SIZE_MAX
++  GuestOnly, ///< keep only the published guest ranges
++};
++
++FilterMode Mode();
++
++/// Called by VMATracking with its mutex held for writing.
++void Add(uint64_t Base, uint64_t Length);
++void Remove(uint64_t Base, uint64_t Length);
++
++/// A range FEX itself mapped through the guest mapping path (its sigreturn/callback trampolines): not listed until the
++/// guest maps or unmaps over it. VMATracking.Mutex held for writing.
++void Hide(uint64_t Base, uint64_t Length);
++
++/// Fork child, after the fork locks are released (single-threaded): publish the child's own ranges under its pid, stop
++/// writing the parent's.
++void OnForkChild(const VMATracking::VMATracking& Tracking);
++
++/// Around a host execve: the file goes before it (the new image publishes its own, a non-FEX image has none) and is
++/// re-created from `Tracking` if the execve fails. AfterFailedExec takes VMATracking.Mutex itself.
++void BeforeExec();
++void AfterFailedExec(VMATracking::VMATracking& Tracking, FEXCore::Core::InternalThreadState* Thread);
++
++/// exit_group: remove this process's file.
++void CleanupForExit();
++
++/// The guest ranges of thread group `Tgid` (this process or another FEX process). False if it has published none. A
++/// FEX process (same host executable as this one) that has no file yet (just forked or exec()ing) is waited for up
++/// to 250 ms.
++bool Snapshot(pid_t Tgid, std::vector<Range>& Out);
++
++} // namespace FEX::HLE::GuestMaps
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+index 118ce113d..13edfc026 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+@@ -13,6 +13,7 @@ $end_info$
+ #include "Linux/Utils/ELFContainer.h"
+ #include "Linux/Utils/ELFParser.h"
+ 
++#include "LinuxSyscalls/GuestMaps.h"
+ #include "LinuxSyscalls/LinuxAllocator.h"
+ #include "LinuxSyscalls/SignalDelegator.h"
+ #include "LinuxSyscalls/PtraceEmu.h"
+@@ -422,7 +423,9 @@ uint64_t ExecveHandler(FEXCore::Core::CpuStateFrame* Frame, const char* pathname
+   }
+ 
+   if (IsBinfmtCompatible || IsOtherELF || IsForeignShebang) {
++    GuestMaps::BeforeExec();
+     Result = ::syscall(SYS_execveat, Args.dirfd, Filename.c_str(), argv, EnvpPtr, Args.flags);
++    GuestMaps::AfterFailedExec(SyscallHandler->VMATracking, Frame->Thread);
+     CloseSeccompFD();
+     CloseFDExecFD();
+     SYSCALL_ERRNO();
+@@ -473,7 +476,9 @@ uint64_t ExecveHandler(FEXCore::Core::CpuStateFrame* Frame, const char* pathname
+     ExecveArgs.emplace_back(nullptr);
+   }
+ 
++  GuestMaps::BeforeExec();
+   Result = ::syscall(SYS_execveat, Args.dirfd, "/proc/self/exe", const_cast<char* const*>(ExecveArgs.data()), EnvpPtr, Args.flags);
++  GuestMaps::AfterFailedExec(SyscallHandler->VMATracking, Frame->Thread);
+   CloseSeccompFD();
+   CloseFDExecFD();
+ 
+@@ -1062,6 +1067,12 @@ void SyscallHandler::UnlockAfterFork(FEXCore::Core::InternalThreadState* LiveThr
+ 
+   // Clear all the other threads that are being tracked
+   TM.UnlockAfterFork(LiveThread, Child);
++
++  if (Child) {
++    // The published guest ranges (/proc/<pid>/maps filter) belong to the parent's pid. This allocates, so it runs once
++    // the allocator is unlocked; the child has a single thread, so VMATracking needs no lock here.
++    GuestMaps::OnForkChild(VMATracking);
++  }
+ }
+ 
+ void SyscallHandler::RegisterTLSState(FEX::HLE::ThreadStateObject* Thread) {
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp
+index 1ff5d36ec..7bc029528 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp
+@@ -7,6 +7,7 @@ $end_info$
+ 
+ #include "CodeLoader.h"
+ 
++#include "LinuxSyscalls/GuestMaps.h"
+ #include "LinuxSyscalls/SignalDelegator.h"
+ #include "LinuxSyscalls/SignalTrace.h"
+ #include "LinuxSyscalls/Syscalls.h"
+@@ -610,6 +611,7 @@ void RegisterThread(FEX::HLE::SyscallHandler* Handler) {
+     FEX::HLE::_SyscallHandler->GetSignalDelegator()->SaveTelemetry();
+     FEX::HLE::_SyscallHandler->TM.CleanupForExit();
+     FEX::HLE::SigTrace::CleanupForExit();
++    FEX::HLE::GuestMaps::CleanupForExit();
+ 
+     syscall(SYSCALL_DEF(exit_group), status);
+     // This will never be reached
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsVMATracking.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsVMATracking.cpp
+index 62490bfdc..dce6ea61f 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsVMATracking.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsVMATracking.cpp
+@@ -8,6 +8,7 @@ $end_info$
+ */
+ 
+ #include "FEXCore/Utils/MathUtils.h"
++#include "LinuxSyscalls/GuestMaps.h"
+ #include "LinuxSyscalls/Syscalls.h"
+ #include <sys/shm.h>
+ 
+@@ -194,6 +195,7 @@ void VMATracking::TrackVMARange(FEXCore::Context::Context* CTX, MappedResource*
+   auto [Iter, Inserted] = VMAs.emplace(Base, VMAEntry {MappedResource, PrevResVMA, NextResVMA, Base, Offset, Length, Flags, Prot});
+ 
+   LOGMAN_THROW_A_FMT(Inserted == true, "VMA Tracking corruption");
++  GuestMaps::Add(Base, Length);
+ 
+   if (MappedResource && !PrevResVMA) {
+     // Insert to the front of the linked list
+@@ -207,6 +209,7 @@ void VMATracking::TrackVMARange(FEXCore::Context::Context* CTX, MappedResource*
+ // freeing their associated MappedResource unless it is equal to PreservedMappedResource
+ void VMATracking::DeleteVMARange(FEXCore::Context::Context* CTX, uintptr_t Base, uintptr_t Length, MappedResource* PreservedMappedResource) {
+   Mutex.check_lock_owned_by_self_as_write();
++  GuestMaps::Remove(Base, Length);
+ 
+   const auto Top = Base + Length;
+ 
+@@ -569,6 +572,7 @@ uintptr_t VMATracking::DeleteSHMRegion(FEXCore::Context::Context* CTX, uintptr_t
+         }
+         MappedResources.erase(Iter);
+       }
++      GuestMaps::Remove(Entry->second.Base, Entry->second.Length);
+       Entry = VMAs.erase(Entry);
+     } else {
+       Entry++;
+diff --git a/Source/Tools/LinuxEmulation/VDSO_Emulation.cpp b/Source/Tools/LinuxEmulation/VDSO_Emulation.cpp
+index 50a9bae57..cda90da8e 100644
+--- a/Source/Tools/LinuxEmulation/VDSO_Emulation.cpp
++++ b/Source/Tools/LinuxEmulation/VDSO_Emulation.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: MIT
+ #include "VDSO_Emulation.h"
+ 
++#include "LinuxSyscalls/GuestMaps.h"
+ #include "LinuxSyscalls/Syscalls.h"
+ #include "LinuxSyscalls/x32/Types.h"
+ 
+@@ -773,6 +774,10 @@ static void LoadFEXGeneratedCode(FEXCore::Core::InternalThreadState* Thread, boo
+   }
+ 
+   Handler->GuestMprotect(Thread, Mapping->X86GeneratedCodePtr, Mapping->X86GeneratedCodeSize, PROT_READ | PROT_EXEC);
++
++  // FEX's own trampolines, not a mapping of the program: keep the page out of the guest's /proc/<pid>/maps.
++  auto lk = FEXCore::GuardSignalDeferringSectionWithFallback(Handler->VMATracking.Mutex, Thread);
++  FEX::HLE::GuestMaps::Hide(reinterpret_cast<uint64_t>(Mapping->X86GeneratedCodePtr), Mapping->X86GeneratedCodeSize);
+ }
+ 
+ void UnloadVDSOMapping(FEXCore::Core::InternalThreadState* Thread, FEX::HLE::SyscallHandler* const Handler, const VDSOMapping& Mapping) {
+-- 
+2.43.0
+

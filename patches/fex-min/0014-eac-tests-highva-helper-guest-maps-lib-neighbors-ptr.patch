@@ -1,0 +1,1361 @@
+From 498d1e40656e462dcf1ed2b46fd65996aa1cca95 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Mon, 23 Nov 2026 09:09:56 +0530
+Subject: [PATCH 14/14] eac-tests: highva-helper, guest-maps, lib-neighbors;
+ ptrace-inject in $TMPDIR
+
+Test programs for the commits above (rootfs-tmp and proc-status changes
+are in their commits).
+
+From acf186dbf 8d87a6a10 f0732c3b7 abbd4a26a 42ad0da58 8cd8a80fa.
+---
+ eac-tests/README.md                          |   2 +
+ eac-tests/guest-maps/build.sh                |  16 +
+ eac-tests/guest-maps/guest_maps_test.c       | 425 +++++++++++++++
+ eac-tests/highva-helper/build.sh             |  22 +
+ eac-tests/highva-helper/highva_helper_test.c | 512 +++++++++++++++++++
+ eac-tests/lib-neighbors/build.sh             |  16 +
+ eac-tests/lib-neighbors/lib_neighbors_test.c | 242 +++++++++
+ eac-tests/ptrace-inject/ptrace_inject_test.c |   9 +-
+ eac-tests/run-all.sh                         |   3 +
+ 9 files changed, 1245 insertions(+), 2 deletions(-)
+ create mode 100755 eac-tests/guest-maps/build.sh
+ create mode 100644 eac-tests/guest-maps/guest_maps_test.c
+ create mode 100755 eac-tests/highva-helper/build.sh
+ create mode 100644 eac-tests/highva-helper/highva_helper_test.c
+ create mode 100755 eac-tests/lib-neighbors/build.sh
+ create mode 100644 eac-tests/lib-neighbors/lib_neighbors_test.c
+
+diff --git a/eac-tests/README.md b/eac-tests/README.md
+index 92cd8201e..b932fc431 100644
+--- a/eac-tests/README.md
++++ b/eac-tests/README.md
+@@ -66,6 +66,8 @@ eac-tests/<name>/build.sh native [output]    # where supported: built with the h
+ | `insn-straddle` | An instruction fetch fault at a page boundary: an instruction that starts on an executable page and ends on a PROT_NONE or PROT_READ page faults at the boundary with RIP at the instruction; a jump into the page faults at its target. | #30 |
+ | `decode-race` | A page that code only branches to is switched between PROT_NONE and executable while another thread calls that code: no thread faults and the process never stalls (FEX's decoder reads ahead into such a page; a fault there used to reach the program and leave the code-invalidation lock held). | #34 |
+ | `proc-maps` | `/proc/self/maps` lists only x86-64 process mappings: everything below `TASK_SIZE_MAX` except `[vsyscall]`, every file-backed ELF mapping x86-64. | 0033 |
++| `guest-maps` | `/proc/self/maps`, `/proc/self/task/<tid>/maps`, `/proc/<child>/maps` and `/proc/<child>/task/<child>/maps` list exactly what the program mapped (on any host VA size): no AArch64/FEX/host-loader/host-vdso line, no unnamed host memory; an anonymous, a file and a memfd mapping appear with exact range, permissions and offset and go away after munmap; a child's post-fork mmap/munmap shows in its maps; the same after an exec of itself. Run also with `FEX_PROCMAPSFILTER=2` (guest ranges on a 48-bit host). | guest maps |
++| `lib-neighbors` | Pages that `/proc/self/maps` lists as free within 64 MiB of a library can be mapped with `MAP_FIXED_NOREPLACE`, after 16 threads ran fresh code between the library loads; a hook trampoline (memfd, `PROT_READ \| PROT_EXEC`, `MAP_SHARED`, the 64 KiB stride of a launcher) finds a free page within 64 probes of each library and runs. Below 48-bit host VA FEX's JIT, lookup caches, allocator spans and glibc's thread stacks used to sit there, unlisted. | allocator below 48 bits |
+ | `rootfs-tmp` | Creating and modifying calls in `/tmp` when only the RootFS has `/tmp` (Android): mkdir, open with `O_CREAT`, openat with an absolute path, rename, link, symlink/readlink, bind/connect/accept of a unix socket path, mknod of a FIFO, `O_TMPFILE`, chdir + getcwd + a relative open, unlink/unlinkat/rmdir. | RootFS-only directories |
+ | `smc-remote-write` | A code page the guest made RWX (and executed from again) can be written by another process with `process_vm_writev` (Wine's `NtWriteVirtualMemory`), and the new code runs. | 0035 |
+ | `smc-same-page` | Code that rewrites instructions on its own page (ahead of and behind the writer, in and outside the executing block, 1 to 16 bytes, with and without a jump or CPUID in between, across a page boundary, with the stack on the page) runs the new code every time and never hangs; then the same while a second thread keeps translating code from that page. Run also with `FEX_SMCHOTPAGEFAULTS=0`. | 0037 |
+diff --git a/eac-tests/guest-maps/build.sh b/eac-tests/guest-maps/build.sh
+new file mode 100755
+index 000000000..ec2df607b
+--- /dev/null
++++ b/eac-tests/guest-maps/build.sh
+@@ -0,0 +1,16 @@
++#!/bin/sh
++# Builds the freestanding static test binary.
++#   ./build.sh [clang] [output]     x86-64 binary (any host with clang and its x86-64 target): run it under FEX, and
++#                                   unchanged on a real x86-64 Linux for the reference
++set -e
++CC=${1:-clang}; OUT=${2:-guest_maps_test}
++HERE=$(cd "$(dirname "$0")" && pwd)
++CFLAGS="--target=x86_64-linux-gnu -O1 -g0 -ffreestanding -fno-stack-protector -fno-builtin -fno-pic -fno-pie -fno-asynchronous-unwind-tables -Wall"
++$CC $CFLAGS -c -o "$OUT.o" "$HERE/guest_maps_test.c"
++if $CC --target=x86_64-linux-gnu -nostdlib -static -fuse-ld=lld -Wl,-e,_start -Wl,-z,norelro -Wl,--build-id=none -o "$OUT" "$OUT.o" 2>/dev/null; then
++  :
++else
++  python3 "$HERE/../tools/static-link.py" "$OUT.o" "$OUT"
++fi
++rm -f "$OUT.o"
++echo "built $OUT"
+diff --git a/eac-tests/guest-maps/guest_maps_test.c b/eac-tests/guest-maps/guest_maps_test.c
+new file mode 100644
+index 000000000..3061be8b3
+--- /dev/null
++++ b/eac-tests/guest-maps/guest_maps_test.c
+@@ -0,0 +1,425 @@
++// SPDX-License-Identifier: MIT
++//
++// Regression test: /proc/<pid>/maps lists exactly the emulated process's own mappings, on any host address-space size.
++//
++// On a host with a 39-bit (or any below 48-bit) address space FEX itself, the AArch64 host loader and libc, the host
++// vdso and FEX's JIT/allocator memory all lie below 2^39, next to the guest's mappings, so the 2^47 cutoff of patch 0033
++// drops nothing: a reader that picks "libc" by name from a tracee's maps can pick the host's AArch64 libc. The filter
++// must list what FEX knows to be guest mappings instead.
++//
++// Every line of the maps file must be one of (anything else fails, unnamed anonymous lines included):
++//   - a PT_LOAD segment of this program (AT_PHDR/AT_PHNUM; the binary is static and not PIE),
++//   - the stack (the line holding the stack pointer) and, tolerated and reported, a PROT_NONE line right below it
++//     (FEX reserves the whole stack range up front),
++//   - an anonymous line starting at the initial program break (reported; Linux lists [heap] there once brk grows),
++//   - the vdso: lines inside [AT_SYSINFO_EHDR, + its PT_LOAD size), and natively [vvar*] lines right below it,
++//   - [vsyscall] at 0xffffffffff600000,
++//   - a mapping this test made itself.
++// No line may name a non-x86-64 ELF file, a FEX file, an AArch64 loader, an [anon:FEX...] region or a [vdso] that is
++// not at AT_SYSINFO_EHDR.
++//
++// Checks, in order:
++//   1. /proc/self/maps and /proc/self/task/<tid>/maps: the rules above; this program's text (r-xp) and stack (rw-p)
++//      are listed;
++//   2. an anonymous mapping (rw-p between PROT_NONE guards), a file mapping (r--p at file offset 0x1000) and a memfd
++//      mapping (rw-s, "/memfd:...") are each listed with their exact range, permissions and offset, and are gone after
++//      munmap;
++//   3. fork: after the fork the child unmaps a mapping it inherited and makes a new one; the parent reads
++//      /proc/<child>/maps and /proc/<child>/task/<child>/maps: the rules above against the child's mappings, the new
++//      mapping is listed exactly, the unmapped one is gone;
++//   4. the program execs itself once (/proc/self/exe --after-exec) and repeats 1 and the anonymous part of 2.
++//
++// Expected: PASS under FEX with the guest-range filter (FEX_PROCMAPSFILTER=1 on a host below 48-bit VA, or 2 anywhere)
++// and with the 2^47 cutoff on a 48-bit host; FAIL under the cutoff on a 39-bit host. Natively on x86-64 Linux it should
++// pass (derived from fs/proc/task_mmu.c; not run on an x86-64 machine yet).
++// Build: eac-tests/guest-maps/build.sh [clang]   (x86-64 binary, run it under FEX and on x86-64 Linux)
++// Run:   ./guest_maps_test   (exit status = number of failed checks; the file mapping goes to $TMPDIR, else /tmp)
++
++typedef unsigned long u64;
++typedef long i64;
++
++static inline i64 sc6(i64 nr, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
++  i64 ret;
++  register i64 r10 __asm__("r10") = d;
++  register i64 r8 __asm__("r8") = e;
++  register i64 r9 __asm__("r9") = f;
++  __asm__ volatile("syscall" : "=a"(ret) : "a"(nr), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory");
++  return ret;
++}
++#define sc1(n, a) sc6(n, (i64)(a), 0, 0, 0, 0, 0)
++#define sc2(n, a, b) sc6(n, (i64)(a), (i64)(b), 0, 0, 0, 0)
++#define sc3(n, a, b, c) sc6(n, (i64)(a), (i64)(b), (i64)(c), 0, 0, 0)
++#define sc4(n, a, b, c, d) sc6(n, (i64)(a), (i64)(b), (i64)(c), (i64)(d), 0, 0)
++enum {
++  SYS_read = 0, SYS_write = 1, SYS_open = 2, SYS_close = 3, SYS_mmap = 9, SYS_mprotect = 10, SYS_munmap = 11, SYS_brk = 12,
++  SYS_pipe = 22, SYS_getpid = 39, SYS_fork = 57, SYS_execve = 59, SYS_exit = 60, SYS_wait4 = 61, SYS_kill = 62,
++  SYS_ftruncate = 77, SYS_unlink = 87, SYS_gettid = 186, SYS_exit_group = 231, SYS_memfd_create = 319,
++};
++enum { PROT_NONE = 0, PROT_READ = 1, PROT_WRITE = 2, MAP_SHARED = 1, MAP_PRIVATE = 2, MAP_ANON = 0x20, SIGKILL = 9 };
++enum { AT_PHDR = 3, AT_PHNUM = 5, AT_SYSINFO_EHDR = 33 };
++#define PAGE 4096UL
++
++static const u64 VsyscallBase = 0xffffffffff600000UL;
++
++// The compiler may emit calls to these for struct copies and zeroing.
++void* memcpy(void* d, const void* s, u64 n) { char* a = d; const char* b = s; while (n--) *a++ = *b++; return d; }
++void* memset(void* d, int c, u64 n) { char* a = d; while (n--) *a++ = (char)c; return d; }
++
++static u64 slen(const char* s) { u64 n = 0; while (s[n]) n++; return n; }
++static void out(const char* s) { sc3(SYS_write, 1, s, slen(s)); }
++static void out_hex(u64 v) {
++  char b[19]; b[0] = '0'; b[1] = 'x';
++  for (int i = 0; i < 16; i++) { int d = (v >> (60 - 4 * i)) & 15; b[2 + i] = d < 10 ? '0' + d : 'a' + d - 10; }
++  b[18] = 0; out(b);
++}
++static void dec(char* b, u64 v) { char t[24]; int i = 23; t[i] = 0; do { t[--i] = '0' + v % 10; v /= 10; } while (v); for (char* q = t + i; (*b++ = *q++);) {} }
++static void out_dec(u64 v) { char b[24]; dec(b, v); out(b); }
++static void cat(char* d, const char* s) { while (*d) d++; while ((*d++ = *s++)) {} }
++static int starts(const char* s, const char* p) { while (*p) if (*s++ != *p++) return 0; return 1; }
++static int contains(const char* s, const char* n) { for (; *s; s++) if (starts(s, n)) return 1; return 0; }
++static int ends(const char* s, const char* e) { u64 a = slen(s), b = slen(e); return a >= b && starts(s + a - b, e); }
++static int streq(const char* a, const char* b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
++
++static int failures;
++static const char* phase = "";
++static void check(int ok, const char* what) {
++  out(ok ? "PASS: " : "FAIL: "); out(phase); out(what); out("\n");
++  if (!ok) failures++;
++}
++
++static char maps[1 << 20];
++static i64 read_file(const char* path, char* buf, u64 cap) {
++  i64 fd = sc2(SYS_open, path, 0);
++  if (fd < 0) return fd;
++  u64 len = 0;
++  for (;;) {
++    i64 n = sc3(SYS_read, fd, buf + len, cap - 1 - len);
++    if (n <= 0) break;
++    len += n;
++  }
++  sc1(SYS_close, fd);
++  buf[len] = 0;
++  return len;
++}
++
++// ---- one maps line ----
++struct line {
++  u64 start, end, offset, inode;
++  char perms[5];
++  const char* name; // points into a NUL-terminated copy, "" if none
++  char namebuf[512];
++  const char* text;  // the whole line (NUL-terminated copy)
++  char textbuf[640];
++};
++static u64 hex(const char** p) {
++  u64 v = 0;
++  for (;; (*p)++) {
++    char c = **p;
++    if (c >= '0' && c <= '9') v = v * 16 + (c - '0');
++    else if (c >= 'a' && c <= 'f') v = v * 16 + (c - 'a' + 10);
++    else return v;
++  }
++}
++static u64 decimal(const char** p) { u64 v = 0; while (**p >= '0' && **p <= '9') v = v * 10 + (*(*p)++ - '0'); return v; }
++// Parses the line at *cur and advances *cur; 0 at the end.
++static int next_line(const char** cur, struct line* l) {
++  const char* p = *cur;
++  if (!*p) return 0;
++  const char* eol = p; while (*eol && *eol != '\n') eol++;
++  u64 n = eol - p; if (n >= sizeof l->textbuf) n = sizeof l->textbuf - 1;
++  for (u64 i = 0; i < n; i++) l->textbuf[i] = p[i];
++  l->textbuf[n] = 0; l->text = l->textbuf;
++  const char* q = l->textbuf;
++  l->start = hex(&q); q++; l->end = hex(&q); q++;
++  for (int i = 0; i < 4; i++) l->perms[i] = *q ? *q++ : '?';
++  l->perms[4] = 0; q++;
++  l->offset = hex(&q); q++;
++  while (*q && *q != ' ') q++; // dev
++  q++;
++  l->inode = decimal(&q);
++  while (*q == ' ') q++;
++  u64 i = 0; while (q[i] && i < sizeof l->namebuf - 1) { l->namebuf[i] = q[i]; i++; }
++  l->namebuf[i] = 0; l->name = l->namebuf;
++  *cur = *eol ? eol + 1 : eol;
++  return 1;
++}
++
++// ---- what this process (or the child) has mapped ----
++struct region { u64 start, end; const char* what; };
++static struct region known[64];
++static int nknown;
++static void know(u64 s, u64 e, const char* what) { known[nknown].start = s; known[nknown].end = e; known[nknown].what = what; nknown++; }
++static void forget(u64 s) { for (int i = 0; i < nknown; i++) if (known[i].start == s) { known[i] = known[--nknown]; return; } }
++
++static u64 auxv_phdr, auxv_phnum, vdso_base, vdso_len, brk0;
++static u64 stack_probe(void) { u64 sp; __asm__ volatile("mov %%rsp, %0" : "=r"(sp)); return sp; }
++
++static void read_auxv(u64* sp) {
++  u64 argc = sp[0];
++  u64* p = sp + 1 + argc + 1;
++  while (*p) p++;
++  for (p++; p[0]; p += 2) {
++    if (p[0] == AT_PHDR) auxv_phdr = p[1];
++    if (p[0] == AT_PHNUM) auxv_phnum = p[1];
++    if (p[0] == AT_SYSINFO_EHDR) vdso_base = p[1];
++  }
++}
++
++static void know_program(void) {
++  // Elf64_Phdr: p_type +0, p_vaddr +16, p_memsz +40; 56 bytes each.
++  for (u64 i = 0; i < auxv_phnum; i++) {
++    const unsigned char* ph = (const unsigned char*)auxv_phdr + i * 56;
++    if (*(const unsigned*)ph != 1 /* PT_LOAD */) continue;
++    u64 va = *(const u64*)(ph + 16), sz = *(const u64*)(ph + 40);
++    know(va & ~(PAGE - 1), (va + sz + PAGE - 1) & ~(PAGE - 1), "program segment");
++  }
++  if (vdso_base) {
++    const unsigned char* eh = (const unsigned char*)vdso_base;
++    u64 phoff = *(const u64*)(eh + 32);
++    unsigned phnum = *(const unsigned short*)(eh + 56);
++    u64 top = PAGE;
++    for (unsigned i = 0; i < phnum; i++) {
++      const unsigned char* ph = eh + phoff + i * 56;
++      if (*(const unsigned*)ph != 1) continue;
++      u64 e = *(const u64*)(ph + 16) + *(const u64*)(ph + 40);
++      if (e > top) top = e;
++    }
++    vdso_len = (top + PAGE - 1) & ~(PAGE - 1);
++  }
++}
++
++// e_machine of the ELF file at path, 0 if it is not an ELF file or cannot be read.
++static unsigned elf_machine(const char* path) {
++  unsigned char h[20] = {0};
++  i64 fd = sc2(SYS_open, path, 0);
++  if (fd < 0) return 0;
++  i64 n = sc3(SYS_read, fd, h, sizeof h);
++  sc1(SYS_close, fd);
++  if (n != sizeof h || h[0] != 0x7f || h[1] != 'E' || h[2] != 'L' || h[3] != 'F') return 0;
++  return h[18] | (h[19] << 8);
++}
++
++static int is_anon(const struct line* l) { return l->inode == 0 && (l->name[0] == 0 || l->name[0] == '['); }
++
++// The rules of the header against one maps text. 'stack_sp' is a stack address of the process the file describes.
++static void check_rules(const char* label, const char* text, u64 stack_sp) {
++  struct line l;
++  int lines = 0, host = 0, outside = 0, own_text = 0, stack_ok = 0;
++  u64 stack_start = 0;
++  u64 code = (u64)&check_rules;
++  // Pass 1: find the stack line.
++  for (const char* c = text; next_line(&c, &l);)
++    if (stack_sp >= l.start && stack_sp < l.end) stack_start = l.start;
++  for (const char* c = text; next_line(&c, &l);) {
++    lines++;
++    // Host objects by name.
++    int bad = 0;
++    if (l.name[0] == '/') {
++      unsigned m = elf_machine(l.name);
++      const char* base = l.name; for (const char* q = l.name; *q; q++) if (*q == '/') base = q + 1;
++      if ((m && m != 62) || starts(base, "FEX") || contains(l.name, "aarch64") || contains(l.name, "fex-maps-") ||
++          contains(l.name, "fex-ptrace-"))
++        bad = 1;
++    }
++    if (starts(l.name, "[anon:FEX")) bad = 1;
++    if (streq(l.name, "[vdso]") && l.start != vdso_base) bad = 1;
++    if (bad) { if (host < 5) { out("    host object: "); out(l.text); out("\n"); } host++; continue; }
++
++    // Is it something this process mapped?
++    const char* why = 0;
++    int tolerated = 0;
++    for (int i = 0; i < nknown && !why; i++)
++      if (l.start >= known[i].start && l.end <= known[i].end) why = known[i].what;
++    if (!why && l.start <= stack_sp && stack_sp < l.end) why = "stack";
++    if (!why && l.start == VsyscallBase && streq(l.name, "[vsyscall]")) why = "vsyscall";
++    if (!why && vdso_base && l.start >= vdso_base && l.end <= vdso_base + vdso_len) why = "vdso";
++    if (!why && vdso_base && starts(l.name, "[vvar") && l.end <= vdso_base && l.start + 64 * PAGE >= vdso_base) why = "vvar";
++    if (!why && stack_start && l.end == stack_start && streq(l.perms, "---p") && is_anon(&l)) { why = "stack reservation"; tolerated = 1; }
++    if (!why && brk0 && l.start == brk0 && is_anon(&l)) { why = "program break"; tolerated = 1; }
++    if (!why) { if (outside < 5) { out("    not mapped by the program: "); out(l.text); out("\n"); } outside++; continue; }
++    if (tolerated) { out("    tolerated ("); out(why); out("): "); out(l.text); out("\n"); }
++    if (code >= l.start && code < l.end && streq(l.perms, "r-xp")) own_text = 1;
++    if (stack_sp >= l.start && stack_sp < l.end && streq(l.perms, "rw-p")) stack_ok = 1;
++  }
++  out("    "); out(label); out(": "); out_dec(lines); out(" lines\n");
++  char m[160];
++  m[0] = 0; cat(m, label); cat(m, ": readable, not empty"); check(lines > 0, m);
++  m[0] = 0; cat(m, label); cat(m, ": no line names a host object (AArch64 ELF, FEX, host loader/vdso)"); check(host == 0, m);
++  m[0] = 0; cat(m, label); cat(m, ": every line lies in something the program mapped"); check(outside == 0, m);
++  m[0] = 0; cat(m, label); cat(m, ": the program's own text is listed r-xp"); check(own_text, m);
++  m[0] = 0; cat(m, label); cat(m, ": the stack is listed rw-p"); check(stack_ok, m);
++}
++
++// The line that starts at 'start' (0 if none); 'overlap' counts the lines overlapping [start, end).
++static int find_exact(const char* text, u64 start, u64 end, struct line* found, int* overlap) {
++  struct line l; int hit = 0; *overlap = 0;
++  for (const char* c = text; next_line(&c, &l);) {
++    if (l.start < end && l.end > start) (*overlap)++;
++    if (l.start == start && l.end == end) { *found = l; found->text = found->textbuf; found->name = found->namebuf; hit = 1; }
++  }
++  return hit;
++}
++
++static void check_mapping(const char* text, const char* what, u64 start, u64 end, const char* perms, u64 offset, const char* name_end) {
++  struct line l; int overlap;
++  int hit = find_exact(text, start, end, &l, &overlap);
++  int ok = hit && overlap == 1 && streq(l.perms, perms) && l.offset == offset && (!name_end || ends(l.name, name_end));
++  if (!ok) {
++    out("    expected "); out_hex(start); out("-"); out_hex(end); out(" "); out(perms); out(" off "); out_hex(offset);
++    if (name_end) { out(" ..."); out(name_end); }
++    out("; found "); out(hit ? l.text : "(no exact line)"); out("\n");
++  }
++  char m[160]; m[0] = 0; cat(m, what); cat(m, ": listed with its exact range, permissions and offset"); check(ok, m);
++}
++static void check_gone(const char* text, const char* what, u64 start, u64 end) {
++  struct line l; int overlap; find_exact(text, start, end, &l, &overlap);
++  char m[160]; m[0] = 0; cat(m, what); cat(m, ": gone after munmap"); check(overlap == 0, m);
++}
++
++// An rw-p region between two PROT_NONE guard pages (so the kernel cannot merge it with a neighbour).
++static u64 guarded_rw(u64 pages) {
++  u64 b = sc6(SYS_mmap, 0, (pages + 2) * PAGE, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
++  if (b >= (u64)-4096) return 0;
++  if (sc3(SYS_mprotect, b + PAGE, pages * PAGE, PROT_READ | PROT_WRITE) != 0) return 0;
++  *(volatile char*)(b + PAGE) = 1;
++  know(b, b + (pages + 2) * PAGE, "test mapping");
++  return b;
++}
++
++static const char* tmpdir = "/tmp";
++static char** envp_saved;
++
++static void self_checks(int with_files) {
++  u64 sp = stack_probe();
++  check(read_file("/proc/self/maps", maps, sizeof maps) > 0, "open/read /proc/self/maps");
++  check_rules("/proc/self/maps", maps, sp);
++  char p[64] = "/proc/self/task/"; char t[24]; dec(t, sc1(SYS_gettid, 0)); cat(p, t); cat(p, "/maps");
++  check(read_file(p, maps, sizeof maps) > 0, "open/read /proc/self/task/<tid>/maps");
++  check_rules("/proc/self/task/<tid>/maps", maps, sp);
++
++  // Anonymous.
++  u64 a = guarded_rw(3);
++  check(a != 0, "anonymous mapping created");
++  read_file("/proc/self/maps", maps, sizeof maps);
++  check_mapping(maps, "anonymous mapping", a + PAGE, a + 4 * PAGE, "rw-p", 0, 0);
++  check_rules("/proc/self/maps with the anonymous mapping", maps, sp);
++  sc2(SYS_munmap, a, 5 * PAGE); forget(a);
++  read_file("/proc/self/maps", maps, sizeof maps);
++  check_gone(maps, "anonymous mapping", a, a + 5 * PAGE);
++  if (!with_files) return;
++
++  // File.
++  char path[300]; path[0] = 0; cat(path, tmpdir); cat(path, "/guest-maps-test-"); dec(t, sc1(SYS_getpid, 0)); cat(path, t);
++  i64 fd = sc3(SYS_open, path, 0102 /* O_RDWR|O_CREAT */ | 01000 /* O_TRUNC */, 0600);
++  check(fd >= 0, "create the file to map");
++  static char page[PAGE];
++  for (int i = 0; fd >= 0 && i < 3; i++) sc3(SYS_write, fd, page, PAGE);
++  u64 f = fd >= 0 ? (u64)sc6(SYS_mmap, 0, PAGE, PROT_READ, MAP_PRIVATE, fd, PAGE) : (u64)-1;
++  check(f < (u64)-4096, "file mapping created");
++  if (f < (u64)-4096) {
++    know(f, f + PAGE, "test mapping");
++    read_file("/proc/self/maps", maps, sizeof maps);
++    char name[64] = "/guest-maps-test-"; cat(name, t);
++    check_mapping(maps, "file mapping", f, f + PAGE, "r--p", PAGE, name);
++    check_rules("/proc/self/maps with the file mapping", maps, sp);
++    sc2(SYS_munmap, f, PAGE); forget(f);
++    read_file("/proc/self/maps", maps, sizeof maps);
++    check_gone(maps, "file mapping", f, f + PAGE);
++  }
++  if (fd >= 0) sc1(SYS_close, fd);
++  sc1(SYS_unlink, path);
++
++  // memfd.
++  i64 mfd = sc2(SYS_memfd_create, "guest-maps-memfd", 0);
++  check(mfd >= 0, "memfd_create");
++  u64 m = (u64)-1;
++  if (mfd >= 0 && sc2(SYS_ftruncate, mfd, 2 * PAGE) == 0) m = sc6(SYS_mmap, 0, 2 * PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, mfd, 0);
++  check(m < (u64)-4096, "memfd mapping created");
++  if (m < (u64)-4096) {
++    *(volatile char*)m = 1;
++    know(m, m + 2 * PAGE, "test mapping");
++    read_file("/proc/self/maps", maps, sizeof maps);
++    check_mapping(maps, "memfd mapping", m, m + 2 * PAGE, "rw-s", 0, "/memfd:guest-maps-memfd (deleted)");
++    check_rules("/proc/self/maps with the memfd mapping", maps, sp);
++    sc2(SYS_munmap, m, 2 * PAGE); forget(m);
++    read_file("/proc/self/maps", maps, sizeof maps);
++    check_gone(maps, "memfd mapping", m, m + 2 * PAGE);
++  }
++  if (mfd >= 0) sc1(SYS_close, mfd);
++}
++
++static void fork_checks(void) {
++  phase = "fork: ";
++  u64 inherited = guarded_rw(1);
++  check(inherited != 0, "mapping the child will unmap");
++  int up[2], down[2];
++  if (sc1(SYS_pipe, up) != 0 || sc1(SYS_pipe, down) != 0) { check(0, "pipe"); return; }
++  i64 child = sc1(SYS_fork, 0);
++  if (child == 0) {
++    // After the fork: make a new mapping, unmap the inherited one (in this order, so the new one cannot reuse its
++    // addresses), report the new address, wait for the parent.
++    u64 mine = guarded_rw(2);
++    sc2(SYS_munmap, inherited, 3 * PAGE);
++    sc3(SYS_write, up[1], &mine, sizeof mine);
++    char c; sc3(SYS_read, down[0], &c, 1);
++    sc1(SYS_exit, 0);
++  }
++  check(child > 0, "fork");
++  if (child <= 0) return;
++  u64 mine = 0;
++  check(sc3(SYS_read, up[0], &mine, sizeof mine) == sizeof mine && mine, "the child made a mapping after the fork");
++  // The child's view of what it has mapped: everything the parent had, minus the unmapped one, plus the new one.
++  forget(inherited);
++  know(mine, mine + 4 * PAGE, "child mapping");
++  char pid[24]; dec(pid, child);
++  char p[96] = "/proc/"; cat(p, pid); cat(p, "/maps");
++  u64 sp = stack_probe();
++  check(read_file(p, maps, sizeof maps) > 0, "open/read /proc/<child>/maps");
++  check_rules("/proc/<child>/maps", maps, sp);
++  check_mapping(maps, "the child's new mapping in /proc/<child>/maps", mine + PAGE, mine + 3 * PAGE, "rw-p", 0, 0);
++  check_gone(maps, "the mapping the child unmapped, in /proc/<child>/maps,", inherited, inherited + 3 * PAGE);
++  char q[96] = "/proc/"; cat(q, pid); cat(q, "/task/"); cat(q, pid); cat(q, "/maps");
++  check(read_file(q, maps, sizeof maps) > 0, "open/read /proc/<child>/task/<child>/maps");
++  check_rules("/proc/<child>/task/<child>/maps", maps, sp);
++  check_mapping(maps, "the child's new mapping in task/<tid>/maps", mine + PAGE, mine + 3 * PAGE, "rw-p", 0, 0);
++  forget(mine);
++  // The parent still has the mapping the child unmapped, and not the child's.
++  know(inherited, inherited + 3 * PAGE, "test mapping");
++  read_file("/proc/self/maps", maps, sizeof maps);
++  check_mapping(maps, "the parent's copy of the mapping the child unmapped", inherited + PAGE, inherited + 2 * PAGE, "rw-p", 0, 0);
++  char c = 0; sc3(SYS_write, down[1], &c, 1);
++  int status = 0; sc4(SYS_wait4, child, &status, 0, 0);
++  sc2(SYS_munmap, inherited, 3 * PAGE); forget(inherited);
++}
++
++__attribute__((used)) void entry_c(u64* sp) {
++  u64 argc = sp[0]; char** argv = (char**)(sp + 1); char** envp = argv + argc + 1;
++  envp_saved = envp;
++  for (char** e = envp; *e; e++)
++    if (starts(*e, "TMPDIR=/") && slen(*e + 7) < 200) tmpdir = *e + 7;
++  read_auxv(sp);
++  brk0 = sc1(SYS_brk, 0);
++  know_program();
++  int after_exec = argc >= 3 && streq(argv[1], "--after-exec");
++  if (after_exec) {
++    const char* q = argv[2]; failures = (int)decimal(&q);
++    out("guest_maps_test: after exec\n");
++    phase = "after exec: ";
++    self_checks(0);
++    out(failures ? "RESULT: FAIL\n" : "RESULT: PASS\n");
++    sc1(SYS_exit_group, failures);
++  }
++  out("guest_maps_test: /proc/<pid>/maps lists exactly the emulated process's own mappings\n");
++  out("    vdso "); out_hex(vdso_base); out(" +"); out_hex(vdso_len); out(", brk "); out_hex(brk0); out("\n");
++  self_checks(1);
++  fork_checks();
++  phase = "";
++  char n[24]; dec(n, failures);
++  char* args[] = {argv[0], "--after-exec", n, 0};
++  sc3(SYS_execve, "/proc/self/exe", args, envp_saved);
++  check(0, "execve(/proc/self/exe)");
++  out("RESULT: FAIL\n");
++  sc1(SYS_exit_group, failures);
++}
++
++__attribute__((naked, used)) void _start(void) { __asm__ volatile("mov %rsp, %rdi\n and $-16, %rsp\n call entry_c\n"); }
+diff --git a/eac-tests/highva-helper/build.sh b/eac-tests/highva-helper/build.sh
+new file mode 100755
+index 000000000..e7e7cd068
+--- /dev/null
++++ b/eac-tests/highva-helper/build.sh
+@@ -0,0 +1,22 @@
++#!/bin/sh
++# Builds the freestanding static test binary.
++#   ./build.sh [clang] [output]     x86-64 binary (any host with clang and its x86-64 target): the one to run under FEX
++#   ./build.sh native [output]      binary for the host's own architecture (x86-64 or aarch64), built with the system cc:
++#                                   the reference run on a real Linux kernel
++set -e
++CC=${1:-clang}; OUT=${2:-highva_helper_test}
++HERE=$(cd "$(dirname "$0")" && pwd)
++if [ "$CC" = native ]; then
++  ${NATIVE_CC:-cc} -O1 -g0 -ffreestanding -fno-stack-protector -fno-builtin -fno-pic -fno-pie -fno-asynchronous-unwind-tables -mno-red-zone -Wall \
++    -nostdlib -static -Wl,-e,_start -Wl,-z,norelro -o "$OUT" "$HERE/highva_helper_test.c"
++  echo "built $OUT (native)"; exit 0
++fi
++CFLAGS="--target=x86_64-linux-gnu -O1 -g0 -ffreestanding -fno-stack-protector -fno-pic -fno-pie -fno-asynchronous-unwind-tables -mno-red-zone -fno-builtin -Wall"
++$CC $CFLAGS -c -o "$OUT.o" "$HERE/highva_helper_test.c"
++if $CC --target=x86_64-linux-gnu -nostdlib -static -fuse-ld=lld -Wl,-e,_start -Wl,-z,norelro -Wl,--build-id=none -o "$OUT" "$OUT.o" 2>/dev/null; then
++  :
++else
++  python3 "$HERE/../tools/static-link.py" "$OUT.o" "$OUT"
++fi
++rm -f "$OUT.o"
++echo "built $OUT"
+diff --git a/eac-tests/highva-helper/highva_helper_test.c b/eac-tests/highva-helper/highva_helper_test.c
+new file mode 100644
+index 000000000..a71f9fbe4
+--- /dev/null
++++ b/eac-tests/highva-helper/highva_helper_test.c
+@@ -0,0 +1,512 @@
++// SPDX-License-Identifier: MIT
++//
++// Replays what Easy Anti-Cheat's Proton bootstrapper (start_protected_game.exe) does with its "Wine helper buffer",
++// in one process: VirtualAlloc of one RWX page at 0x7001'0000'0000 + n * 4 GiB (n = 0..9, the first success wins and
++// must be >= 0x7000'0000'0000), a 21-byte Win64 syscall thunk copied in, and calls to it for getpid, memfd_create,
++// write and unlink. On an x86-64 Linux kernel with 47-bit user addresses every check is meant to pass (the
++// reference run there has not been done yet). Under FEX on an AArch64
++// host with 39-bit user addresses the page needs FEX_HIGHVAWINDOW=1.
++//
++// Steps:
++//   1. Wine's address-space probe (mmap of 1 << k, k = 63..32, MAP_FIXED_NOREPLACE): informational, plus the 2^46 probe
++//      either fails or gives a real page (the window must not make the address space look larger than it is).
++//   2. The allocation loop, twice: with a MAP_FIXED RWX page already at n = 0 (the loop falls through to n = 1), and
++//      then on an empty window (n = 0). Wine maps RW and then mprotects to RWX.
++//   3. The 21 bytes through byte stores, movdqu and rep movsb; read back with byte, qword and movdqu loads and rep
++//      cmpsb; lock xadd (aligned and unaligned), lock cmpxchg and cmpxchg16b on scratch data in the page.
++//   4. /proc/self/maps lines for the page: informational only.
++//   5. The thunk (Win64 ABI: rcx = nr, rdx/r8/r9 = args): getpid; memfd_create and write with the name and the buffer in
++//      low memory and inside the page; openat/unlink with the path inside the page; pread into the page; a buffer in the
++//      unmapped next page gives -EFAULT (one that runs off the page is informational: Linux writes the mapped part); an
++//      uncovered syscall either works or gives -EFAULT without touching the page.
++//   6. Syscall User Dispatch: a syscall from the page traps with si_call_addr and RIP = page + 0x11.
++//   7. Self-modifying code: the thunk rewritten with byte stores runs the new code; restored by a kernel write (pread)
++//      it runs the old code again.
++//   8. Faults: load past the page (SEGV_MAPERR), call into a PROT_READ page, load from PROT_NONE and store to PROT_READ
++//      (SEGV_ACCERR), each with the exact si_addr.
++//   9. fork: the child calls the thunk (its own pid), its store is not seen by the parent, and after execve the page
++//      is gone (a MAP_FIXED_NOREPLACE mmap at the address succeeds).
++//  10. munmap: the next access gives SEGV_MAPERR with the exact address, and the address can be mapped again.
++//  11. mremap inside the window: move (MREMAP_FIXED), grow in place, shrink.
++// Build: eac-tests/highva-helper/build.sh [clang] [output]
++// Run:   FEX_HIGHVAWINDOW=1 ./highva_helper_test   (run it from a writable directory; exit status = failed checks)
++
++typedef unsigned long u64;
++typedef long i64;
++typedef unsigned int u32;
++typedef unsigned char u8;
++
++static inline i64 sc6(i64 nr, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
++  i64 ret;
++  register i64 r10 __asm__("r10") = d;
++  register i64 r8 __asm__("r8") = e;
++  register i64 r9 __asm__("r9") = f;
++  __asm__ volatile("syscall" : "=a"(ret) : "a"(nr), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory");
++  return ret;
++}
++#define sc0(n) sc6(n, 0, 0, 0, 0, 0, 0)
++#define sc1(n, a) sc6(n, (i64)(a), 0, 0, 0, 0, 0)
++#define sc2(n, a, b) sc6(n, (i64)(a), (i64)(b), 0, 0, 0, 0)
++#define sc3(n, a, b, c) sc6(n, (i64)(a), (i64)(b), (i64)(c), 0, 0, 0)
++#define sc4(n, a, b, c, d) sc6(n, (i64)(a), (i64)(b), (i64)(c), (i64)(d), 0, 0)
++#define sc5(n, a, b, c, d, e) sc6(n, (i64)(a), (i64)(b), (i64)(c), (i64)(d), (i64)(e), 0)
++
++enum {
++  SYS_read = 0, SYS_write = 1, SYS_close = 3, SYS_mmap = 9, SYS_mprotect = 10, SYS_munmap = 11, SYS_rt_sigaction = 13,
++  SYS_pread64 = 17, SYS_mremap = 25, SYS_getpid = 39, SYS_fork = 57, SYS_execve = 59, SYS_exit = 60, SYS_wait4 = 61,
++  SYS_uname = 63, SYS_unlink = 87, SYS_getuid = 102, SYS_getppid = 110, SYS_prctl = 157, SYS_exit_group = 231,
++  SYS_openat = 257, SYS_readlinkat = 267, SYS_memfd_create = 319
++};
++enum { PROT_NONE = 0, PROT_READ = 1, PROT_WRITE = 2, PROT_EXEC = 4 };
++enum { MAP_PRIVATE = 2, MAP_FIXED = 0x10, MAP_ANONYMOUS = 0x20, MAP_NORESERVE = 0x4000, MAP_FIXED_NOREPLACE = 0x100000 };
++enum { MREMAP_MAYMOVE = 1, MREMAP_FIXED = 2 };
++enum { SIGSEGV = 11, SIGSYS = 31, SA_SIGINFO = 4, SA_NODEFER = 0x40000000, SA_RESTORER = 0x04000000 };
++enum { SEGV_MAPERR = 1, SEGV_ACCERR = 2 };
++enum { PR_SET_SYSCALL_USER_DISPATCH = 59, PR_SYS_DISPATCH_ON = 1, PR_SYS_DISPATCH_OFF = 0 };
++enum { AT_FDCWD = -100, O_RDONLY = 0, O_WRONLY = 1, O_CREAT = 0100, O_TRUNC = 01000, MFD_ALLOW_SEALING = 2 };
++enum { EFAULT = 14, EEXIST = 17, ENOENT = 2 };
++enum { R8 = 0, R9, R10, R11, R12, R13, R14, R15, RDI, RSI, RBP, RBX, RDX, RAX, RCX, RSP, RIP, EFL };
++#define GREG(uc, r) (((u64*)((char*)(uc) + 40))[r])
++
++#define PAGE_BASE 0x700100000000UL
++#define STEP 0x100000000UL
++#define WINDOW_MIN 0x700000000000UL
++
++// The bootstrapper's thunk (start_protected_game.exe 0x14004bd90): push rdi; push rsi; mov rax,rcx; mov rdi,rdx;
++// push rdx; mov rsi,r8; mov rdx,r9; syscall; pop rdx; pop rsi; pop rdi; ret. The syscall is at +0xf.
++static const u8 Thunk[21] = {0x57, 0x56, 0x48, 0x8b, 0xc1, 0x48, 0x8b, 0xfa, 0x52, 0x49, 0x8b,
++                             0xf0, 0x49, 0x8b, 0xd1, 0x0f, 0x05, 0x5a, 0x5e, 0x5f, 0xc3};
++
++void* memset(void* d, int c, unsigned long n) {
++  u8* p = d;
++  while (n--) *p++ = (u8)c;
++  return d;
++}
++void* memcpy(void* d, const void* s, unsigned long n) {
++  u8* p = d;
++  const u8* q = s;
++  while (n--) *p++ = *q++;
++  return d;
++}
++
++static u64 slen(const char* s) { u64 n = 0; while (s[n]) ++n; return n; }
++static int seq(const char* a, const char* b) { while (*a && *a == *b) { ++a; ++b; } return *a == *b; }
++static int sstarts(const char* a, const char* p) { while (*p && *a == *p) { ++a; ++p; } return *p == 0; }
++static void out(const char* s) { sc3(SYS_write, 1, s, slen(s)); }
++static void outhex(u64 v) {
++  char b[19]; b[0] = '0'; b[1] = 'x';
++  for (int i = 0; i < 16; ++i) { int d = (v >> (60 - 4 * i)) & 15; b[2 + i] = d < 10 ? '0' + d : 'a' + d - 10; }
++  b[18] = 0; out(b);
++}
++static void utoa(char* b, u64 v) { char t[24]; int i = 0; do { t[i++] = '0' + v % 10; v /= 10; } while (v); while (i) *b++ = t[--i]; *b = 0; }
++
++static int fails;
++static void check(int ok, const char* what) {
++  out(ok ? "PASS: " : "FAIL: "); out(what); out("\n");
++  if (!ok) ++fails;
++}
++static void info(const char* what, u64 v) { out("INFO: "); out(what); outhex(v); out("\n"); }
++static int iserr(i64 r) { return r < 0 && r > -4096; }
++
++// ------------------------------------------------------------------------------------------------------
++// Signals: a SIGSEGV records the fault and resumes at g_recover with the stack of the probe.
++// ------------------------------------------------------------------------------------------------------
++volatile u64 g_recover, g_saved_rsp;
++static volatile u64 g_fault_addr;
++static volatile int g_fault_code, g_faults;
++
++struct ksigaction { void* handler; u64 flags; void* restorer; u64 mask; };
++void restorer(void);
++__asm__(".text\n.globl restorer\nrestorer:\n mov $15, %eax\n syscall\n hlt\n");
++
++static void segv_handler(int sig, char* si, char* uc) {
++  (void)sig;
++  g_faults++;
++  g_fault_code = *(int*)(si + 8);
++  g_fault_addr = *(u64*)(si + 16);
++  GREG(uc, RIP) = g_recover;
++}
++
++// rdi = address. rax = 0 when the access completed, 1 when it faulted.
++int probe_load(u64 addr);
++int probe_store(u64 addr);
++int probe_call(u64 addr);
++__asm__(".text\n"
++        ".globl probe_load\nprobe_load:\n lea 1f(%rip), %rax\n mov %rax, g_recover(%rip)\n mov %rsp, g_saved_rsp(%rip)\n"
++        " movb (%rdi), %al\n xor %eax, %eax\n ret\n1:\n mov g_saved_rsp(%rip), %rsp\n mov $1, %eax\n ret\n"
++        ".globl probe_store\nprobe_store:\n lea 1f(%rip), %rax\n mov %rax, g_recover(%rip)\n mov %rsp, g_saved_rsp(%rip)\n"
++        " movb $0x11, (%rdi)\n xor %eax, %eax\n ret\n1:\n mov g_saved_rsp(%rip), %rsp\n mov $1, %eax\n ret\n"
++        ".globl probe_call\nprobe_call:\n lea 1f(%rip), %rax\n mov %rax, g_recover(%rip)\n mov %rsp, g_saved_rsp(%rip)\n"
++        " push %rbx\n call *%rdi\n pop %rbx\n xor %eax, %eax\n ret\n1:\n mov g_saved_rsp(%rip), %rsp\n mov $1, %eax\n ret\n");
++
++static int fault_is(int code, u64 addr) { return g_fault_code == code && g_fault_addr == addr; }
++
++static void install(int sig, void* handler) {
++  struct ksigaction sa;
++  sa.handler = handler;
++  sa.flags = SA_SIGINFO | SA_RESTORER | SA_NODEFER;
++  sa.restorer = (void*)restorer;
++  sa.mask = 0;
++  sc4(SYS_rt_sigaction, sig, &sa, 0, 8);
++}
++
++// The bootstrapper calls the page with the Win64 ABI.
++static i64 thunk(u64 fn, i64 nr, i64 a1, i64 a2, i64 a3) {
++  i64 ret;
++  register i64 r8 __asm__("r8") = a2;
++  register i64 r9 __asm__("r9") = a3;
++  __asm__ volatile("call *%[fn]" : "=a"(ret), "+c"(nr), "+d"(a1), "+r"(r8), "+r"(r9) : [fn] "r"(fn) : "r10", "r11", "memory", "cc");
++  return ret;
++}
++
++static i64 map(u64 addr, u64 len, int prot, int flags) { return sc6(SYS_mmap, addr, len, prot, flags, -1, 0); }
++
++static char mapsbuf[1 << 17];
++static char selfpath[4096];
++
++// ------------------------------------------------------------------------------------------------------
++// SUD (step 6)
++// ------------------------------------------------------------------------------------------------------
++static volatile u8 g_selector;
++static volatile int g_sys_code, g_sys_nr, g_sys_traps;
++static volatile u32 g_sys_arch;
++static volatile u64 g_sys_call_addr, g_sys_rip;
++
++static void sigsys_handler(int sig, char* si, char* uc) {
++  (void)sig;
++  g_sys_traps++;
++  g_sys_code = *(int*)(si + 8);
++  g_sys_call_addr = *(u64*)(si + 16);
++  g_sys_nr = *(int*)(si + 24);
++  g_sys_arch = *(u32*)(si + 28);
++  g_sys_rip = GREG(uc, RIP);
++  g_selector = 0; // ALLOW: the restorer's rt_sigreturn and everything after run as Linux syscalls
++  GREG(uc, RAX) = 0x5555;
++}
++
++static int after_exec(int bits) {
++  // A new program: the page of the forked parent must be gone.
++  i64 r = map(PAGE_BASE, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE);
++  if ((u64)r != PAGE_BASE) bits |= 4;
++  sc1(SYS_exit_group, bits);
++  return 0;
++}
++
++int cmain(u64* sp) {
++  int argc = (int)sp[0];
++  char** argv = (char**)(sp + 1);
++  char** envp = argv + argc + 1;
++  if (argc >= 3 && seq(argv[1], "--after-exec")) {
++    int bits = 0;
++    for (const char* p = argv[2]; *p; ++p) bits = bits * 10 + (*p - '0');
++    return after_exec(bits);
++  }
++
++  install(SIGSEGV, (void*)segv_handler);
++  const i64 MyPid = sc0(SYS_getpid);
++
++  // ---- 1. Wine's address-space probe
++  {
++    int Highest = -1;
++    for (int k = 63; k >= 32; --k) {
++      i64 r = map(1UL << k, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE);
++      if (!iserr(r)) {
++        sc2(SYS_munmap, r, 4096);
++        if ((u64)r == 1UL << k && Highest < 0) Highest = k;
++      }
++    }
++    info("1. highest 1<<k that maps (Wine probe), k = ", (u64)Highest);
++    i64 r = map(1UL << 46, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE);
++    int ok = iserr(r);
++    if (!ok && (u64)r == 1UL << 46) {
++      ok = probe_store(r) == 0 && probe_load(r) == 0 && *(volatile u8*)r == 0x11;
++      sc2(SYS_munmap, r, 4096);
++    }
++    check(ok, "1. the 2^46 probe fails or gives a real page (the window does not enlarge the address space)");
++  }
++
++  // ---- 2. the allocation loop
++  u64 page = 0;
++  {
++    i64 blocker = map(PAGE_BASE, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED);
++    check((u64)blocker == PAGE_BASE, "2. MAP_FIXED RWX page at 0x700100000000");
++    int n = 0;
++    i64 r = -1;
++    for (n = 0; n < 10; ++n) {
++      r = map(PAGE_BASE + n * STEP, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE);
++      if (!iserr(r)) break;
++    }
++    check(n == 1 && (u64)r == PAGE_BASE + STEP, "2. with n = 0 taken the loop falls through to n = 1 (+4 GiB)");
++    if (!iserr(r)) sc2(SYS_munmap, r, 4096);
++    check(sc2(SYS_munmap, PAGE_BASE, 4096) == 0, "2. munmap of the MAP_FIXED page");
++
++    for (n = 0; n < 10; ++n) {
++      r = map(PAGE_BASE + n * STEP, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE);
++      if (!iserr(r)) break;
++    }
++    check(n == 0 && (u64)r == PAGE_BASE, "2. on an empty window the first candidate (n = 0) succeeds");
++    if (iserr(r)) {
++      out("RESULT: FAIL\n");
++      sc1(SYS_exit_group, fails);
++    }
++    page = (u64)r;
++    check(page >= WINDOW_MIN, "2. the page is at or above 0x700000000000 (the launcher's own check)");
++    check(sc3(SYS_mprotect, page, 4096, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "2. mprotect to RWX");
++    i64 again = map(page, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE);
++    check(again == -EEXIST, "2. MAP_FIXED_NOREPLACE on the live page gives EEXIST");
++  }
++  volatile u8* P = (volatile u8*)page;
++  check(P[0] == 0 && P[4095] == 0, "2. the new page reads as zero");
++
++  // ---- 3. stores and loads
++  {
++    // byte stores at +0x100
++    for (int i = 0; i < 21; ++i) P[0x100 + i] = Thunk[i];
++    // movdqu (16 bytes) + byte stores at +0x200
++    __asm__ volatile("movdqu (%1), %%xmm0\n movdqu %%xmm0, (%0)" ::"r"(page + 0x200), "r"(Thunk) : "xmm0", "memory");
++    for (int i = 16; i < 21; ++i) P[0x200 + i] = Thunk[i];
++    // rep movsb into +0, where the thunk runs from
++    {
++      u64 d = page, s = (u64)Thunk, c = 21;
++      __asm__ volatile("rep movsb" : "+D"(d), "+S"(s), "+c"(c)::"memory");
++    }
++    for (u64 off = 0; off <= 0x200; off += 0x100) {
++      int ok = 1;
++      for (int i = 0; i < 21; ++i) ok &= P[off + i] == Thunk[i];
++      u64 q0 = *(volatile u64*)(page + off), q1 = *(volatile u64*)(page + off + 8);
++      u64 e0 = 0, e1 = 0;
++      memcpy(&e0, Thunk, 8);
++      memcpy(&e1, Thunk + 8, 8);
++      ok &= q0 == e0 && q1 == e1;
++      u8 v[16];
++      __asm__ volatile("movdqu (%1), %%xmm1\n movdqu %%xmm1, (%0)" ::"r"(v), "r"(page + off) : "xmm1", "memory");
++      for (int i = 0; i < 16; ++i) ok &= v[i] == Thunk[i];
++      u64 a = page + off, b = (u64)Thunk, c = 21;
++      u8 z;
++      __asm__ volatile("repe cmpsb\n setz %3" : "+S"(a), "+D"(b), "+c"(c), "=q"(z)::"memory", "cc");
++      ok &= c == 0 && z;
++      check(ok, off == 0 ? "3. rep movsb copy reads back (byte, qword, movdqu loads, rep cmpsb)"
++                         : off == 0x100 ? "3. byte-store copy reads back (byte, qword, movdqu loads, rep cmpsb)"
++                                        : "3. movdqu-store copy reads back (byte, qword, movdqu loads, rep cmpsb)");
++    }
++    volatile u64* X = (volatile u64*)(page + 0x800);
++    *X = 5;
++    u64 v = 7;
++    __asm__ volatile("lock xaddq %0, (%1)" : "+r"(v) : "r"(X) : "memory", "cc");
++    check(v == 5 && *X == 12, "3. lock xadd on the page");
++    // unaligned: the qword at +0x87c crosses a 16-byte boundary (an Arm64 atomic there raises an alignment fault)
++    volatile u64* U = (volatile u64*)(page + 0x87c);
++    *U = 0x100;
++    u64 uv = 0x23;
++    __asm__ volatile("lock xaddq %0, (%1)" : "+r"(uv) : "r"(U) : "memory", "cc");
++    check(uv == 0x100 && *U == 0x123, "3. lock xadd on an unaligned qword in the page");
++    u64 expect = 12, desired = 99;
++    __asm__ volatile("lock cmpxchgq %2, (%1)" : "+a"(expect) : "r"(X), "r"(desired) : "memory", "cc");
++    check(expect == 12 && *X == 99, "3. lock cmpxchg on the page");
++    volatile u64* Y = (volatile u64*)(page + 0x810);
++    Y[0] = 1; Y[1] = 2;
++    u64 lo = 1, hi = 2;
++    u8 z;
++    __asm__ volatile("lock cmpxchg16b (%[p])\n setz %[z]" : "+a"(lo), "+d"(hi), [z] "=q"(z) : "b"(0x33UL), "c"(0x44UL), [p] "r"(Y) : "memory", "cc");
++    check(z && Y[0] == 0x33 && Y[1] == 0x44, "3. cmpxchg16b on the page (equal: stores)");
++    lo = 1; hi = 2;
++    __asm__ volatile("lock cmpxchg16b (%[p])\n setz %[z]" : "+a"(lo), "+d"(hi), [z] "=q"(z) : "b"(0x55UL), "c"(0x66UL), [p] "r"(Y) : "memory", "cc");
++    check(!z && lo == 0x33 && hi == 0x44 && Y[0] == 0x33, "3. cmpxchg16b on the page (different: loads the current value)");
++  }
++
++  // ---- 4. /proc/self/maps (informational)
++  {
++    i64 fd = sc4(SYS_openat, AT_FDCWD, "/proc/self/maps", O_RDONLY, 0);
++    i64 n = 0, k;
++    if (fd >= 0) {
++      while ((k = sc3(SYS_read, fd, mapsbuf + n, sizeof(mapsbuf) - 1 - n)) > 0) n += k;
++      sc1(SYS_close, fd);
++    }
++    mapsbuf[n] = 0;
++    int lines = 0;
++    for (char* l = mapsbuf; *l;) {
++      char* e = l;
++      while (*e && *e != '\n') ++e;
++      char save = *e;
++      *e = 0;
++      if (sstarts(l, "700100000000-")) {
++        out("INFO: 4. maps line for the page: "); out(l); out("\n");
++        ++lines;
++      }
++      *e = save;
++      l = *e ? e + 1 : e;
++    }
++    info("4. maps lines starting at the page: ", (u64)lines);
++  }
++
++  // ---- 5. the thunk
++  i64 memfd_page = -1;
++  {
++    i64 r = thunk(page, SYS_getpid, 0, 0, 0);
++    check(r == MyPid, "5. thunk getpid == getpid");
++
++    // low-memory name and buffer (what the bootstrapper passes)
++    static const char lowname[] = "highva-low";
++    i64 fd = thunk(page, SYS_memfd_create, (i64)lowname, MFD_ALLOW_SEALING, 0);
++    check(fd >= 0, "5. thunk memfd_create(low name)");
++    static const char lowbuf[] = "low-buffer-data";
++    check(thunk(page, SYS_write, fd, (i64)lowbuf, 15) == 15, "5. thunk write(low buffer)");
++    char got[64];
++    check(sc4(SYS_pread64, fd, got, 15, 0) == 15 && got[0] == 'l' && got[14] == 'a', "5. pread of the low write");
++    sc1(SYS_close, fd);
++
++    // name and buffer inside the page
++    static const char pname[] = "highva-memfd";
++    for (u64 i = 0; i <= slen(pname); ++i) P[0x900 + i] = pname[i];
++    static const char pbuf[] = "page-buffer-data";
++    for (u64 i = 0; i < 16; ++i) P[0xa00 + i] = pbuf[i];
++    fd = thunk(page, SYS_memfd_create, (i64)(page + 0x900), MFD_ALLOW_SEALING, 0);
++    check(fd >= 0, "5. thunk memfd_create(name inside the page)");
++    memfd_page = fd;
++    char link[64], want[64] = "/proc/self/fd/";
++    utoa(want + 14, fd);
++    i64 ln = sc4(SYS_readlinkat, AT_FDCWD, want, link, sizeof(link) - 1);
++    if (ln >= 0) link[ln] = 0;
++    check(ln > 0 && seq(link, "/memfd:highva-memfd (deleted)"), "5. readlink /proc/self/fd/N is /memfd:highva-memfd (deleted)");
++    check(thunk(page, SYS_write, fd, (i64)(page + 0xa00), 16) == 16, "5. thunk write(buffer inside the page)");
++    for (int i = 0; i < 16; ++i) got[i] = 0;
++    check(sc4(SYS_pread64, fd, got, 16, 0) == 16 && got[0] == 'p' && got[15] == 'a', "5. pread of the in-page write");
++    check(sc4(SYS_pread64, fd, page + 0xb00, 16, 0) == 16 && P[0xb00] == 'p' && P[0xb0f] == 'a', "5. pread into the page");
++
++    // openat/unlink with the path inside the page
++    static const char path[] = "highva-helper.tmp";
++    for (u64 i = 0; i <= slen(path); ++i) P[0xc00 + i] = path[i];
++    i64 f = sc4(SYS_openat, AT_FDCWD, page + 0xc00, O_CREAT | O_WRONLY | O_TRUNC, 0600);
++    check(f >= 0, "5. openat(path inside the page, O_CREAT)");
++    if (f >= 0) sc1(SYS_close, f);
++    check(thunk(page, SYS_unlink, (i64)(page + 0xc00), 0, 0) == 0, "5. thunk unlink(path inside the page)");
++    check(sc4(SYS_openat, AT_FDCWD, path, O_RDONLY, 0) == -ENOENT, "5. the file is gone");
++
++    // a buffer in the unmapped page after it; one that runs off the page (Linux: a short write, informational)
++    check(sc3(SYS_write, fd, page + 0x1000, 16) == -EFAULT, "5. write of a buffer in the unmapped next page gives EFAULT");
++    info("5. write of a buffer that runs off the page (16 of 32 bytes mapped) returned ", (u64)sc3(SYS_write, fd, page + 0xff0, 32));
++    // an uncovered syscall: works, or EFAULT without writing
++    for (int i = 0; i < 390; ++i) P[0xd00 + i] = 0xee;
++    i64 u = sc1(SYS_uname, page + 0xd00);
++    int untouched = 1;
++    for (int i = 0; i < 390; ++i) untouched &= P[0xd00 + i] == 0xee;
++    check((u == 0 && P[0xd00] == 'L') || (u == -EFAULT && untouched), "5. uname into the page works or gives EFAULT without writing");
++    info("5. uname into the page returned ", (u64)u);
++  }
++
++  // ---- 6. SUD: a syscall from the page traps, RIP = page + 0x11
++  {
++    install(SIGSYS, (void*)sigsys_handler);
++    g_selector = 1; // BLOCK
++    i64 on = sc5(SYS_prctl, PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_ON, 0, WINDOW_MIN, &g_selector);
++    check(on == 0, "6. PR_SET_SYSCALL_USER_DISPATCH on, allowed region [0, 0x700000000000)");
++    if (on == 0) {
++      i64 r = thunk(page, SYS_getppid, 0, 0, 0);
++      g_selector = 0;
++      sc5(SYS_prctl, PR_SET_SYSCALL_USER_DISPATCH, PR_SYS_DISPATCH_OFF, 0, 0, 0);
++      check(g_sys_traps == 1, "6. exactly one SIGSYS");
++      check(g_sys_code == 2 && g_sys_nr == SYS_getppid && g_sys_arch == 0xC000003Eu, "6. si_code SYS_USER_DISPATCH, si_syscall, si_arch");
++      check(g_sys_call_addr == page + 0x11, "6. si_call_addr == page + 0x11");
++      check(g_sys_rip == page + 0x11, "6. ucontext RIP == page + 0x11");
++      check(r == 0x5555, "6. the handler's RAX is the thunk's result");
++      info("6. si_call_addr ", g_sys_call_addr);
++    }
++  }
++
++  // ---- 7. SMC
++  {
++    i64 before = thunk(page, SYS_getppid, 0, 0, 0);
++    check(before == sc0(SYS_getppid), "7. thunk getppid before the rewrite");
++    // mov rax,rcx; mov rdi,rdx -> mov eax,39; nop
++    static const u8 patch[6] = {0xb8, 0x27, 0x00, 0x00, 0x00, 0x90};
++    for (int i = 0; i < 6; ++i) P[2 + i] = patch[i];
++    check(thunk(page, SYS_getppid, 0, 0, 0) == MyPid, "7. after byte stores rewrite the thunk, it runs the new code (getpid)");
++    // restore the original bytes with a kernel write (pread into the code page)
++    i64 tfd = sc2(SYS_memfd_create, "highva-thunk", 0);
++    sc3(SYS_write, tfd, Thunk, 21);
++    check(sc4(SYS_pread64, tfd, page, 21, 0) == 21, "7. pread of the original thunk into the code page");
++    sc1(SYS_close, tfd);
++    check(thunk(page, SYS_getppid, 0, 0, 0) == sc0(SYS_getppid), "7. after the kernel write the original code runs again");
++  }
++
++  // ---- 8. faults
++  {
++    g_faults = 0;
++    check(probe_load(page + 0x1000) == 1 && fault_is(SEGV_MAPERR, page + 0x1000), "8. load from page + 0x1000: SEGV_MAPERR, exact si_addr");
++    check(sc3(SYS_mprotect, page, 4096, PROT_READ) == 0, "8. mprotect PROT_READ");
++    int f = probe_call(page);
++    check(f == 1 && g_fault_addr == page, "8. call into the PROT_READ page: SIGSEGV at the page");
++    info("8. si_code of the fetch fault ", (u64)g_fault_code);
++    check(probe_store(page + 0x40) == 1 && fault_is(SEGV_ACCERR, page + 0x40), "8. store to the PROT_READ page: SEGV_ACCERR, exact si_addr");
++    check(probe_load(page + 0x41) == 0, "8. load from the PROT_READ page works");
++    check(sc3(SYS_mprotect, page, 4096, PROT_NONE) == 0, "8. mprotect PROT_NONE");
++    check(probe_load(page + 0x8) == 1 && fault_is(SEGV_ACCERR, page + 0x8), "8. load from the PROT_NONE page: SEGV_ACCERR, exact si_addr");
++    check(sc3(SYS_mprotect, page, 4096, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "8. mprotect back to RWX");
++    check(thunk(page, SYS_getpid, 0, 0, 0) == MyPid, "8. the thunk still runs");
++  }
++
++  // ---- 9. fork, then exec
++  {
++    i64 sl = sc4(SYS_readlinkat, AT_FDCWD, "/proc/self/exe", selfpath, sizeof(selfpath) - 1);
++    if (sl > 0) selfpath[sl] = 0;
++    P[0x400] = 0x5a;
++    i64 pid = sc0(SYS_fork);
++    if (pid == 0) {
++      int bits = 0;
++      i64 me = sc0(SYS_getpid);
++      if (thunk(page, SYS_getpid, 0, 0, 0) != me) bits |= 1;
++      if (P[0x400] != 0x5a) bits |= 2;
++      P[0x400] = 0x77;
++      if (P[0x400] != 0x77) bits |= 2;
++      char num[8];
++      utoa(num, bits);
++      char* av[4] = {selfpath, "--after-exec", num, 0};
++      sc3(SYS_execve, selfpath, av, envp);
++      sc1(SYS_exit_group, 99);
++    }
++    int status = 0;
++    i64 w = sc4(SYS_wait4, pid, &status, 0, 0);
++    int code = (status >> 8) & 0xff;
++    check(w == pid && (status & 0x7f) == 0, "9. the child exits normally");
++    check(code != 99, "9. the child execs this binary again");
++    check(code != 99 && !(code & 1), "9. the child calls the inherited thunk and gets its own pid");
++    check(code != 99 && !(code & 2), "9. the child sees the parent's data and its own store");
++    check(P[0x400] == 0x5a, "9. the parent does not see the child's store");
++    check(code != 99 && !(code & 4), "9. after execve the page is gone (MAP_FIXED_NOREPLACE at the address succeeds)");
++    info("9. child exit code ", (u64)code);
++  }
++
++  // ---- 10. munmap
++  {
++    if (memfd_page >= 0) sc1(SYS_close, memfd_page);
++    check(sc2(SYS_munmap, page, 4096) == 0, "10. munmap of the page");
++    check(probe_load(page + 0x10) == 1 && fault_is(SEGV_MAPERR, page + 0x10), "10. load after munmap: SEGV_MAPERR, exact si_addr");
++    check(probe_call(page) == 1 && g_fault_addr == page, "10. call after munmap: SIGSEGV at the page");
++    i64 r = map(PAGE_BASE, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE);
++    check((u64)r == PAGE_BASE && P[0] == 0, "10. the address maps again (zero-filled)");
++    sc2(SYS_munmap, PAGE_BASE, 4096);
++  }
++
++  // ---- 11. mremap inside the window
++  {
++    const u64 A = PAGE_BASE + 0x10000, B = PAGE_BASE + 0x20000;
++    i64 r = map(A, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE);
++    check((u64)r == A, "11. two pages in the window");
++    *(volatile u64*)A = 0x1111;
++    *(volatile u64*)(A + 4096) = 0x2222;
++    r = sc5(SYS_mremap, A, 8192, 8192, MREMAP_MAYMOVE | MREMAP_FIXED, B);
++    check((u64)r == B && *(volatile u64*)B == 0x1111 && *(volatile u64*)(B + 4096) == 0x2222, "11. mremap MREMAP_FIXED moves them with their data");
++    check(probe_load(A) == 1 && fault_is(SEGV_MAPERR, A), "11. the old address is unmapped");
++    r = sc5(SYS_mremap, B, 8192, 12288, 0, 0);
++    check((u64)r == B && *(volatile u64*)(B + 8192) == 0 && *(volatile u64*)B == 0x1111, "11. mremap grows in place");
++    r = sc5(SYS_mremap, B, 12288, 4096, 0, 0);
++    check((u64)r == B && probe_load(B + 4096) == 1 && fault_is(SEGV_MAPERR, B + 4096), "11. mremap shrinks");
++    sc2(SYS_munmap, B, 4096);
++  }
++
++  out(fails ? "RESULT: FAIL\n" : "RESULT: PASS\n");
++  sc1(SYS_exit_group, fails);
++  return 0;
++}
++
++__asm__(".text\n.globl _start\n_start:\n mov %rsp, %rdi\n and $-16, %rsp\n call cmain\n hlt\n");
+diff --git a/eac-tests/lib-neighbors/build.sh b/eac-tests/lib-neighbors/build.sh
+new file mode 100755
+index 000000000..e0ed3aa6e
+--- /dev/null
++++ b/eac-tests/lib-neighbors/build.sh
+@@ -0,0 +1,16 @@
++#!/bin/sh
++# Builds the freestanding static test binary.
++#   ./build.sh [clang] [output]     x86-64 binary (any host with clang and its x86-64 target): run it under FEX, and
++#                                   unchanged on a real x86-64 Linux for the reference
++set -e
++CC=${1:-clang}; OUT=${2:-lib_neighbors_test}
++HERE=$(cd "$(dirname "$0")" && pwd)
++CFLAGS="--target=x86_64-linux-gnu -O1 -g0 -ffreestanding -fno-stack-protector -fno-builtin -fno-pic -fno-pie -fno-asynchronous-unwind-tables -Wall"
++$CC $CFLAGS -c -o "$OUT.o" "$HERE/lib_neighbors_test.c"
++if $CC --target=x86_64-linux-gnu -nostdlib -static -fuse-ld=lld -Wl,-e,_start -Wl,-z,norelro -Wl,--build-id=none -o "$OUT" "$OUT.o" 2>/dev/null; then
++  :
++else
++  python3 "$HERE/../tools/static-link.py" "$OUT.o" "$OUT"
++fi
++rm -f "$OUT.o"
++echo "built $OUT"
+diff --git a/eac-tests/lib-neighbors/lib_neighbors_test.c b/eac-tests/lib-neighbors/lib_neighbors_test.c
+new file mode 100644
+index 000000000..164d90df3
+--- /dev/null
++++ b/eac-tests/lib-neighbors/lib_neighbors_test.c
+@@ -0,0 +1,242 @@
++// SPDX-License-Identifier: MIT
++//
++// Regression test: the pages next to a program's own mappings that /proc/self/maps lists as free can be mapped with
++// MAP_FIXED_NOREPLACE, and a hook trampoline (an executable shared file mapping within reach of a library) finds
++// a free page close to every library.
++//
++// A launcher that prepares a game hooks functions in already loaded libraries: it creates a memfd page and maps it
++// PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED_NOREPLACE at T + 0x1000 + k * 0x10000 for k = -n .. n-1, with T
++// in the library's text and n growing by one per round, until a mapping succeeds. Natively a library's neighborhood
++// is other libraries and free memory, so it succeeds within a few rounds. On a host with a 39-bit address space FEX's
++// own memory (JIT code buffers, lookup caches, allocator spans of 512 MB) came from the same top-down mmap area and sat
++// right next to the guest's libraries, unlisted in the guest's maps, and the launcher retried without end.
++//
++// The test builds that layout: 16 rounds of (start a thread that runs 2048 freshly written functions, then waits;
++// read /proc/self/maps; map a library-like memfd: a 256 KiB PROT_READ mapping with a PROT_READ | PROT_EXEC segment
++// over its middle, then 64 KiB of anonymous data). With every thread waiting, for each library it then probes the
++// page at T + 0x1000 + k * 0x10000 for k = -1024 .. 1024 (+-64 MiB, the trampoline's stride) wherever the maps file it
++// just read lists the page as free and below the highest listed mapping (above it is the end of the address space).
++// Checks:
++//   1. every such probe succeeds; an EEXIST there is a page the maps file hides (the maps file is read again to rule
++//      out a change);
++//   2. each library gets its first successful probe within its first 64 free-listed probes, nearest first;
++//   3. the first trampoline of each library runs: the memfd holds "mov eax, 42; ret", the call returns 42.
++// Expected: PASS natively and under FEX; FAIL under FEX on a host below 48-bit VA before FEX kept its own memory above
++// the guest's address space.
++// Build: eac-tests/lib-neighbors/build.sh [clang]   (x86-64 binary, run it under FEX and on x86-64 Linux)
++// Run:   ./lib_neighbors_test   (exit status = number of failed checks)
++
++#if !defined(__x86_64__)
++#error "x86-64 only: the test executes x86 instructions"
++#endif
++
++typedef unsigned long u64;
++typedef long i64;
++
++static inline i64 sc6(i64 nr, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
++  i64 ret;
++  register i64 r10 __asm__("r10") = d;
++  register i64 r8 __asm__("r8") = e;
++  register i64 r9 __asm__("r9") = f;
++  __asm__ volatile("syscall" : "=a"(ret) : "a"(nr), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory");
++  return ret;
++}
++#define sc1(n, a) sc6(n, (i64)(a), 0, 0, 0, 0, 0)
++#define sc2(n, a, b) sc6(n, (i64)(a), (i64)(b), 0, 0, 0, 0)
++#define sc3(n, a, b, c) sc6(n, (i64)(a), (i64)(b), (i64)(c), 0, 0, 0)
++#define sc4(n, a, b, c, d) sc6(n, (i64)(a), (i64)(b), (i64)(c), (i64)(d), 0, 0)
++enum {
++  SYS_read = 0, SYS_write = 1, SYS_open = 2, SYS_close = 3, SYS_mmap = 9, SYS_mprotect = 10, SYS_munmap = 11,
++  SYS_ftruncate = 77, SYS_futex = 202, SYS_exit_group = 231, SYS_memfd_create = 319,
++};
++enum { PROT_NONE = 0, PROT_READ = 1, PROT_WRITE = 2, PROT_EXEC = 4 };
++enum { MAP_SHARED = 1, MAP_PRIVATE = 2, MAP_FIXED = 0x10, MAP_ANONYMOUS = 0x20, MAP_FIXED_NOREPLACE = 0x100000 };
++enum { EEXIST = 17, ENOMEM = 12 };
++#define PAGE 4096UL
++
++void* memcpy(void* d, const void* s, u64 n) { char* a = d; const char* b = s; while (n--) *a++ = *b++; return d; }
++void* memset(void* d, int c, u64 n) { char* a = d; while (n--) *a++ = (char)c; return d; }
++
++static void out(const char* s) { u64 n = 0; while (s[n]) ++n; sc3(SYS_write, 1, s, n); }
++static void outdec(u64 v) { char b[21]; int i = 20; b[i] = 0; do { b[--i] = '0' + v % 10; v /= 10; } while (v); out(b + i); }
++static void outhex(u64 v) { char b[19]; int i = 18; b[i] = 0; do { int d = v & 15; b[--i] = d < 10 ? '0' + d : 'a' + d - 10; v >>= 4; } while (v); b[--i] = 'x'; b[--i] = '0'; out(b + i); }
++static int is_err(i64 r) { return r < 0 && r > -4096; }
++
++static int failures;
++static void check(int ok, const char* what) {
++  out(ok ? "PASS: " : "FAIL: "); out(what); out("\n");
++  if (!ok) failures++;
++}
++
++// spawn_thread(stack_top, fn): a CLONE_THREAD thread that calls fn (which does not return)
++__asm__(".text\n.globl spawn_thread\nspawn_thread:\n"
++        "  mov %rsi, -8(%rdi)\n  lea -8(%rdi), %rsi\n"
++        "  mov $0x50f00, %edi\n" // CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM
++        "  xor %edx, %edx\n  xor %r10d, %r10d\n  xor %r8d, %r8d\n  mov $56, %eax\n  syscall\n"
++        "  test %rax, %rax\n  jnz 1f\n"
++        "  pop %rbx\n  call *%rbx\n"
++        "1: ret\n");
++void spawn_thread(void* stack_top, void (*fn)(void));
++
++// ---- /proc/self/maps ----
++static char maps_a[1 << 20], maps_b[1 << 20];
++static i64 read_maps(char* buf) {
++  i64 fd = sc2(SYS_open, "/proc/self/maps", 0);
++  if (fd < 0) return fd;
++  u64 len = 0;
++  for (;;) {
++    i64 n = sc3(SYS_read, fd, buf + len, (sizeof maps_a) - 1 - len);
++    if (n <= 0) break;
++    len += n;
++  }
++  sc1(SYS_close, fd);
++  buf[len] = 0;
++  return len;
++}
++static int same(const char* a, const char* b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
++
++#define MAXR 8192
++static u64 rs[MAXR], re[MAXR];
++static int nr;
++static u64 hex(const char** p) {
++  u64 v = 0;
++  for (;; (*p)++) {
++    char c = **p;
++    if (c >= '0' && c <= '9') v = v * 16 + (c - '0');
++    else if (c >= 'a' && c <= 'f') v = v * 16 + (c - 'a' + 10);
++    else return v;
++  }
++}
++// Ranges below the x86-64 user limit ([vsyscall] is above it); returns the end of the highest one.
++static u64 parse(const char* m) {
++  nr = 0;
++  u64 top = 0;
++  for (const char* p = m; *p && nr < MAXR;) {
++    u64 s = hex(&p); p++; u64 e = hex(&p);
++    if (s < (1UL << 47)) { rs[nr] = s; re[nr] = e; nr++; if (e > top) top = e; }
++    while (*p && *p != '\n') p++;
++    if (*p) p++;
++  }
++  return top;
++}
++static int listed_free(u64 a, u64 len) {
++  for (int i = 0; i < nr; i++) if (rs[i] < a + len && re[i] > a) return 0;
++  return 1;
++}
++
++// ---- pressure: threads that run fresh code, then wait ----
++static volatile int ready, release_word;
++static volatile int next_id;
++#define NFUNC 2048
++static void worker(void) {
++  // 2048 distinct functions "mov eax, imm32; ret": each one is new code for the translator
++  i64 buf = sc6(SYS_mmap, 0, NFUNC * 16, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++  if (!is_err(buf)) {
++    int id = __atomic_fetch_add(&next_id, 1, __ATOMIC_SEQ_CST);
++    unsigned char* c = (unsigned char*)buf;
++    for (int i = 0; i < NFUNC; i++) {
++      unsigned v = (unsigned)(id * NFUNC + i);
++      c[i * 16 + 0] = 0xb8; c[i * 16 + 1] = v; c[i * 16 + 2] = v >> 8; c[i * 16 + 3] = v >> 16; c[i * 16 + 4] = v >> 24;
++      c[i * 16 + 5] = 0xc3;
++    }
++    sc3(SYS_mprotect, buf, NFUNC * 16, PROT_READ | PROT_EXEC);
++    u64 sum = 0;
++    for (int i = 0; i < NFUNC; i++) sum += ((unsigned (*)(void))(buf + i * 16))();
++    (void)sum;
++  }
++  __atomic_fetch_add(&ready, 1, __ATOMIC_SEQ_CST);
++  for (;;) sc4(SYS_futex, &release_word, 0 /* FUTEX_WAIT */, 0, 0);
++}
++
++#define ROUNDS 16
++#define LIBSZ 0x40000UL
++static u64 lib_text[ROUNDS];
++
++int main(u64* sp) {
++  const int hold = sp[0] > 1; // any argument: wait 30 s at the end, to look at the maps from outside
++  // ---- layout ----
++  for (int r = 0; r < ROUNDS; r++) {
++    i64 stk = sc6(SYS_mmap, 0, 0x10000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++    if (is_err(stk)) { check(0, "thread stack mmap"); return failures; }
++    int want = ready + 1;
++    spawn_thread((void*)(stk + 0x10000), worker);
++    while (ready < want) {}
++    read_maps(maps_a);  // the emulator's own file handling between the library loads
++    i64 fd = sc2(SYS_memfd_create, "lib", 0);
++    if (fd < 0 || sc2(SYS_ftruncate, fd, LIBSZ) < 0) { check(0, "library memfd"); return failures; }
++    i64 base = sc6(SYS_mmap, 0, LIBSZ, PROT_READ, MAP_PRIVATE, fd, 0);
++    if (is_err(base)) { check(0, "library mmap"); return failures; }
++    i64 text = sc6(SYS_mmap, base + 0x10000, 0x20000, PROT_READ | PROT_EXEC, MAP_PRIVATE | MAP_FIXED, fd, 0x10000);
++    if (text != base + 0x10000) { check(0, "library text mmap"); return failures; }
++    sc6(SYS_mmap, 0, 0x10000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++    sc1(SYS_close, fd);
++    lib_text[r] = text;
++  }
++  out("layout: "); outdec(ROUNDS); out(" threads, "); outdec(ROUNDS); out(" libraries, first text "); outhex(lib_text[0]);
++  out(", last "); outhex(lib_text[ROUNDS - 1]); out("\n");
++
++  // the trampoline page: "mov eax, 42; ret"
++  i64 tfd = sc2(SYS_memfd_create, "tramp", 0);
++  if (tfd < 0 || sc2(SYS_ftruncate, tfd, PAGE) < 0) { check(0, "trampoline memfd"); return failures; }
++  i64 rw = sc6(SYS_mmap, 0, PAGE, PROT_READ | PROT_WRITE, MAP_SHARED, tfd, 0);
++  if (is_err(rw)) { check(0, "trampoline rw alias"); return failures; }
++  static const unsigned char code[] = {0xb8, 42, 0, 0, 0, 0xc3};
++  memcpy((void*)rw, code, sizeof code);
++  sc2(SYS_munmap, rw, PAGE);
++
++  // ---- probes ----
++  u64 probes = 0, ok = 0, hidden = 0, other = 0, unstable = 0, late = 0, ran = 0, worst = 0;
++  for (int l = 0; l < ROUNDS; l++) {
++    for (int attempt = 0; attempt < 3; attempt++) {
++      read_maps(maps_a);
++      u64 top = parse(maps_a);
++      u64 lp = 0, lok = 0, lhidden = 0, lother = 0, first = 0;
++      const u64 T = lib_text[l] + PAGE;
++      for (i64 k = 0; k <= 1024; k++) {
++        for (int side = 0; side < 2; side++) {
++          if (k == 0 && side) continue;
++          const i64 off = side ? -k * 0x10000L : k * 0x10000L;
++          const u64 a = T + 0x1000 + off;
++          if (a + PAGE > top || !listed_free(a, PAGE)) continue;
++          lp++;
++          i64 m = sc6(SYS_mmap, a, PAGE, PROT_READ | PROT_EXEC, MAP_SHARED | MAP_FIXED_NOREPLACE, tfd, 0);
++          if ((u64)m == a) {
++            lok++;
++            if (!first) {
++              first = lp;
++              if (((unsigned (*)(void))a)() == 42) ran++;
++            }
++            sc2(SYS_munmap, a, PAGE);
++          } else {
++            if (!is_err(m)) sc2(SYS_munmap, m, PAGE);
++            if (m == -EEXIST) {
++              if (lhidden < 3 && attempt == 0) { out("  EEXIST at "); outhex(a); out(" next to library "); outdec(l); out(", listed as free\n"); }
++              lhidden++;
++            } else {
++              if (lother < 3 && attempt == 0) { out("  error "); outdec(-m); out(" at "); outhex(a); out("\n"); }
++              lother++;
++            }
++          }
++        }
++      }
++      read_maps(maps_b);
++      if (!same(maps_a, maps_b)) { unstable++; continue; }
++      probes += lp; ok += lok; hidden += lhidden; other += lother;
++      if (!first || first > 64) late++;
++      if (first > worst || !first) worst = first ? first : ~0UL;
++      break;
++    }
++  }
++  out("probes on listed-free pages: "); outdec(probes); out(", mapped: "); outdec(ok); out(", EEXIST: "); outdec(hidden);
++  out(", other errors: "); outdec(other); out(", maps changed during a pass: "); outdec(unstable); out("\n");
++  check(probes > 0 && hidden == 0 && other == 0, "every page listed as free next to the libraries can be mapped");
++  check(late == 0, "every library has a free trampoline page within its first 64 free-listed probes");
++  check(ran == ROUNDS, "the trampolines run");
++  out(failures ? "RESULT: FAIL\n" : "RESULT: PASS\n");
++  if (hold) { u64 ts[2] = {30, 0}; sc2(35 /* nanosleep */, ts, 0); }
++  return failures;
++}
++
++__attribute__((naked, noreturn)) void _start(void) {
++  __asm__ volatile("xor %ebp, %ebp\n mov %rsp, %rdi\n and $-16, %rsp\n call main\n mov %eax, %edi\n mov $231, %eax\n syscall\n hlt\n");
++}
+diff --git a/eac-tests/ptrace-inject/ptrace_inject_test.c b/eac-tests/ptrace-inject/ptrace_inject_test.c
+index 6e769c825..1449b71b0 100644
+--- a/eac-tests/ptrace-inject/ptrace_inject_test.c
++++ b/eac-tests/ptrace-inject/ptrace_inject_test.c
+@@ -126,7 +126,8 @@ static void payload(void) {
+ // ------------------------------------------------------------------------------------------------------
+ // tracer role
+ // ------------------------------------------------------------------------------------------------------
+-static char payload_path[64];
++static char payload_path[256];
++static const char* tmp_dir = "/tmp"; // $TMPDIR when set (Android has no /tmp)
+ 
+ static int copy_self_and_exec(void) {
+   // child: become a tracee, stop, copy /proc/self/exe to a private file, exec it as the payload role
+@@ -219,7 +220,8 @@ static void extras(void) {
+ 
+ static void tracer(void) {
+   char num[24]; u64dec(num, (u64)sc1(SYS_getpid, 0));
+-  ucopy(payload_path, "/tmp/fexpt-payload-"); ucopy(payload_path + slen(payload_path), num);
++  ucopy(payload_path, tmp_dir); ucopy(payload_path + slen(payload_path), "/fexpt-payload-");
++  ucopy(payload_path + slen(payload_path), num);
+ 
+   i64 child = sc1(SYS_fork, 0);
+   if (child == 0) { copy_self_and_exec(); sc1(SYS_exit_group, 92); }
+@@ -372,6 +374,9 @@ __attribute__((used)) static void entry_c(u64* sp) {
+   (void)argv;
+   for (char** e = envp; *e; ++e) {
+     if (seq(*e, "FEXPT_ROLE=payload")) { payload(); }
++    const char* t = *e;
++    if (t[0] == 'T' && t[1] == 'M' && t[2] == 'P' && t[3] == 'D' && t[4] == 'I' && t[5] == 'R' && t[6] == '=' && t[7] == '/' &&
++        slen(t + 7) < 200) { tmp_dir = t + 7; }
+   }
+   tracer();
+ }
+diff --git a/eac-tests/run-all.sh b/eac-tests/run-all.sh
+index 5fb7ac9e6..da99c94e3 100755
+--- a/eac-tests/run-all.sh
++++ b/eac-tests/run-all.sh
+@@ -31,6 +31,9 @@ execve-seccomp      execve_seccomp_test         PASS FEX_NEEDSSECCOMP=1
+ cpuid-fault         cpuid_fault_test            PASS -
+ proc-status         proc_status_test            PASS -
+ proc-maps           proc_maps_test              PASS -
++guest-maps          guest_maps_test             PASS -
++guest-maps          guest_maps_test             PASS FEX_PROCMAPSFILTER=2
++lib-neighbors       lib_neighbors_test          PASS -
+ rootfs-tmp          rootfs_tmp_test             PASS -
+ sigtrace-unlink     sigtrace_unlink_test        PASS -
+ smc-remote-write    smc_remote_write_test       PASS -
+-- 
+2.43.0
+

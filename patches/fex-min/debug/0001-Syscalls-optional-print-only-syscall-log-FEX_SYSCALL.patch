@@ -1,0 +1,203 @@
+From 2dfc93b60c2b96e832de3731fa15844cc9fe9565 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Tue, 24 Nov 2026 18:51:12 +0530
+Subject: [PATCH 1/3] Syscalls: optional print-only syscall log
+ (FEX_SYSCALLLOG)
+
+Debug only. When FEX_SYSCALLLOG names a directory, every x86-64 guest syscall is written to <dir>/sys.<pid> with its first four arguments, its result, path strings and the first 16 bytes of buffers; the log is opened again when the guest closed its descriptor; execve, execveat, exit and exit_group are logged on entry.
+
+From a221e6595, dd99319c9 and 963b26049.
+---
+ .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp | 155 ++++++++++++++++++
+ 1 file changed, 155 insertions(+)
+
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+index 5d2b321b1..1d3fdb7c3 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+@@ -49,6 +49,9 @@ $end_info$
+ #include <algorithm>
+ #include <sys/socket.h>
+ #include <sys/un.h>
++#include <atomic>
++#include <cinttypes>
++#include <fcntl.h>
+ #include <alloca.h>
+ #include <charconv>
+ #include <functional>
+@@ -900,6 +903,150 @@ uint32_t SyscallHandler::CalculateGuestKernelVersion() {
+   return std::max(LinuxVersion::KernelVersion(5, 15), std::min(LinuxVersion::KernelVersion(6, 11), GetHostKernelVersion()));
+ }
+ 
++namespace {
++// FEX_SYSCALLLOG=<dir>: print-only log of every x86-64 guest syscall and its result to <dir>/sys.<pid>.
++// Off unless the variable is set. Guest memory is read through the fault-safe copy; nothing is changed.
++const char* SyscallLogDir() {
++  static const char* Dir = [] {
++    const char* D = getenv("FEX_SYSCALLLOG");
++    return (D && *D) ? D : nullptr;
++  }();
++  return Dir;
++}
++
++std::atomic<pid_t> SyscallLogFDPid {0};
++
++int SyscallLogFD() {
++  static std::atomic<int> FD {-1};
++  auto& FDPid = SyscallLogFDPid;
++  const pid_t Pid = ::getpid();
++  if (FDPid.load(std::memory_order_acquire) != Pid) {
++    char Path[PATH_MAX];
++    snprintf(Path, sizeof(Path), "%s/sys.%d", SyscallLogDir(), Pid);
++    int New = ::open(Path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
++    if (New >= 0) {
++      const int High = ::fcntl(New, F_DUPFD_CLOEXEC, 900);
++      if (High >= 0) {
++        ::close(New);
++        New = High;
++      }
++    }
++    FD.store(New, std::memory_order_release);
++    FDPid.store(Pid, std::memory_order_release);
++  }
++  return FD.load(std::memory_order_acquire);
++}
++
++size_t SyscallLogString(char* Out, size_t OutSize, uint64_t GuestPtr) {
++  if (!OutSize) {
++    return 0;
++  }
++  if (!GuestPtr) {
++    return snprintf(Out, OutSize, " NULL");
++  }
++  char Buf[160];
++  size_t Len = 0;
++  for (; Len < sizeof(Buf) - 1; ++Len) {
++    if (FaultSafeUserMemAccess::CopyFromUser(&Buf[Len], reinterpret_cast<const char*>(GuestPtr) + Len, 1) != 0) {
++      return snprintf(Out, OutSize, " <unreadable %#" PRIx64 ">", GuestPtr);
++    }
++    if (Buf[Len] == 0) {
++      break;
++    }
++  }
++  Buf[Len] = 0;
++  return snprintf(Out, OutSize, " \"%s\"", Buf);
++}
++
++size_t SyscallLogBytes(char* Out, size_t OutSize, uint64_t GuestPtr, uint64_t Size) {
++  uint8_t Buf[16];
++  const size_t N = std::min<uint64_t>(Size, sizeof(Buf));
++  if (OutSize < 40 || !GuestPtr || !N || FaultSafeUserMemAccess::CopyFromUser(Buf, reinterpret_cast<const void*>(GuestPtr), N) != 0) {
++    return 0;
++  }
++  size_t Pos = snprintf(Out, OutSize, " [");
++  for (size_t i = 0; i < N; ++i) {
++    Pos += snprintf(Out + Pos, OutSize - Pos, "%02x", Buf[i]);
++  }
++  Pos += snprintf(Out + Pos, OutSize - Pos, "]");
++  return Pos;
++}
++
++void SyscallLog(uint64_t Num, const uint64_t* A, uint64_t Result) {
++  if (Num == 202 || Num == 228 || Num == 24) { // futex, clock_gettime, sched_yield
++    return;
++  }
++  const int FD = SyscallLogFD();
++  if (FD < 0) {
++    return;
++  }
++  char Line[768];
++  size_t Pos = snprintf(Line, sizeof(Line), "%d %" PRIu64 " %#" PRIx64 " %#" PRIx64 " %#" PRIx64 " %#" PRIx64 " = %" PRId64,
++                        static_cast<int>(::gettid()), Num, A[1], A[2], A[3], A[4], static_cast<int64_t>(Result));
++  auto Room = [&]() -> size_t {
++    return Pos < sizeof(Line) - 2 ? sizeof(Line) - 2 - Pos : 0;
++  };
++  switch (Num) {
++  case 2:
++  case 4:
++  case 6:
++  case 21:
++  case 59:
++  case 76:
++  case 80:
++  case 83:
++  case 84:
++  case 85:
++  case 87:
++  case 89:
++  case 90:
++  case 133:
++  case 137:
++  case 319: Pos += SyscallLogString(Line + Pos, Room(), A[1]); break;
++  case 82:
++  case 86:
++  case 88:
++    Pos += SyscallLogString(Line + Pos, Room(), A[1]);
++    Pos += SyscallLogString(Line + Pos, Room(), A[2]);
++    break;
++  case 257:
++  case 258:
++  case 262:
++  case 263:
++  case 264:
++  case 267:
++  case 269:
++  case 322:
++  case 332:
++  case 437:
++  case 439: Pos += SyscallLogString(Line + Pos, Room(), A[2]); break;
++  case 42:
++  case 49: Pos += SyscallLogBytes(Line + Pos, Room(), A[2], A[3]); break;
++  case 0:
++  case 17:
++  case 45:
++    if (static_cast<int64_t>(Result) > 0) {
++      Pos += SyscallLogBytes(Line + Pos, Room(), A[2], Result);
++    }
++    break;
++  case 1:
++  case 18:
++  case 44: Pos += SyscallLogBytes(Line + Pos, Room(), A[2], A[3]); break;
++  default: break;
++  }
++  Pos = std::min(Pos, sizeof(Line) - 2);
++  Line[Pos++] = '\n';
++  if (::write(FD, Line, Pos) < 0 && errno == EBADF) {
++    // The guest closed the log's descriptor (a child that closes everything before an exec): open it again.
++    SyscallLogFDPid.store(0, std::memory_order_release);
++    const int NewFD = SyscallLogFD();
++    if (NewFD >= 0) {
++      [[maybe_unused]] auto Written = ::write(NewFD, Line, Pos);
++    }
++  }
++}
++} // namespace
++
+ namespace {
+ // Creating and modifying path syscalls for directories that exist only in the RootFS (see
+ // FileManager::RedirectRootFSOnly). The pointer arguments are replaced in the handler's copy of the arguments only.
+@@ -1185,6 +1332,10 @@ void SyscallHandler::HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame, uint
+   if (!Skip && PathNum != ~0ULL) {
+     RedirectRootFSOnlyArgs(FM, PathNum, A);
+   }
++  if (Is64Bit && SyscallLogDir() && (SyscallNum == 59 || SyscallNum == 322 || SyscallNum == 60 || SyscallNum == 231)) [[unlikely]] {
++    // execve, execveat, exit and exit_group do not return on success: log the entry, with -999 as the result.
++    SyscallLog(SyscallNum, A, static_cast<uint64_t>(-999));
++  }
+   if (!Skip) {
+     switch (Def.NumArgs) {
+     case 0: Result = std::invoke(Def.Ptr0, Frame); break;
+@@ -1218,6 +1369,10 @@ void SyscallHandler::HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame, uint
+     }
+   }
+ 
++  if (Is64Bit && SyscallLogDir()) [[unlikely]] {
++    SyscallLog(SyscallNum, A, Result);
++  }
++
+   if constexpr (Is64Bit) {
+     PtraceEmu::ApplyPendingFlush(Frame);
+     // clone/fork/vfork/clone3 returned 0: this is the child. A forked child is not traced.
+-- 
+2.43.0
+

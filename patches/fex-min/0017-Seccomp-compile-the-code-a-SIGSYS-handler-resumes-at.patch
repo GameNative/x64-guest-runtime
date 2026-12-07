@@ -1,0 +1,259 @@
+From ec111f4555e0273c6dc27b14a234b1dd9a413b1d Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Tue, 1 Dec 2026 10:36:55 +0530
+Subject: [PATCH] Seccomp: compile the code a SIGSYS handler resumes at when
+ the syscall traps
+
+A guest that emulates trapped syscalls in its SIGSYS handler resumes past the syscall: at the next instruction, at a ret a few bytes further (Wine's syscall thunks return through the ret after their fallback call, 0xb bytes past the syscall), and from there in the code that called the thunk. Each of these was compiled on first use in the process, after the handler had emulated the syscall. A thread that set an event then stalled on the compile while the thread it woke ran code that was already compiled.
+
+The SECCOMP_RET_TRAP path now compiles them before the signal is queued, through the same CompileBlock the dispatcher uses on a lookup miss. Nothing is executed; a block that is never reached stays unused and is invalidated like any other. The candidates:
+- the instruction after the syscall;
+- every ret found by a straight-line sweep of up to 32 bytes after it, which goes past returns and jumps and stops at the first byte that is not one of a few simple instruction forms;
+- the return address on top of the guest stack, if the bytes before it decode as a call (rel32, or call through a register or memory operand).
+Each address must lie in readable, executable guest memory (QueryGuestExecutableRange), outside the HighVA alias window, and is read with CopyFromUser. 32-bit guests and a set trap flag are skipped.
+
+A process-wide direct-mapped table of 4096 keys records the trap sites, and the pairs of trap site and return address, already handled, including those that failed the checks. A trap seen before costs two hash lookups and an 8-byte read of the stack.
+
+The syscall handler is entered from the dispatcher (ThreadDispatchSyscallHandler), which continues through its own lookup when the handler returns, so a compile here that replaces the code buffer does not return into the old buffer. CompileBlock takes the shared code invalidation lock itself; ExecuteFilter holds no lock.
+---
+ .../LinuxSyscalls/Seccomp/SeccompEmulator.cpp | 184 ++++++++++++++++++
+ .../LinuxSyscalls/Seccomp/SeccompEmulator.h   |   2 +
+ 2 files changed, 186 insertions(+)
+
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Seccomp/SeccompEmulator.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Seccomp/SeccompEmulator.cpp
+index db3e43ea3..99767afd9 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Seccomp/SeccompEmulator.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Seccomp/SeccompEmulator.cpp
+@@ -10,6 +10,7 @@ $end_info$
+ 
+ #include "LinuxSyscalls/x32/Syscalls.h"
+ #include "LinuxSyscalls/x64/Syscalls.h"
++#include "LinuxSyscalls/HighVAAlias.h"
+ #include "LinuxSyscalls/SignalDelegator.h"
+ 
+ #include <CodeEmitter/Emitter.h>
+@@ -19,11 +20,14 @@ $end_info$
+ #include <FEXCore/Utils/LogManager.h>
+ #include <FEXHeaderUtils/Syscalls.h>
+ 
++#include <array>
++#include <atomic>
+ #include <fcntl.h>
+ #include <linux/audit.h>
+ #include <linux/bpf_common.h>
+ #include <linux/filter.h>
+ #include <linux/seccomp.h>
++#include <span>
+ #include <sys/prctl.h>
+ 
+ // seccomp
+@@ -349,6 +353,185 @@ void SeccompEmulator::QueueTrapSignal(FEX::HLE::ThreadStateObject* Thread, int C
+   SignalDelegation->QueueSignal(::getpid(), ::gettid(), SIGSYS, &Info, true);
+ }
+ 
++namespace {
++  // Length of an x86 instruction in the few forms the code around a syscall instruction uses, or 0. Ret reports `ret`.
++  size_t SweepInstructionLength(std::span<const uint8_t> Code, bool& Ret) {
++    Ret = false;
++    if (Code.empty()) {
++      return 0;
++    }
++    // ModRM (+ SIB + displacement) length of a memory or register operand, or 0 if it does not fit.
++    auto ModRMLength = [](std::span<const uint8_t> Bytes) -> size_t {
++      if (Bytes.empty()) {
++        return 0;
++      }
++      const uint8_t Mod = Bytes[0] >> 6;
++      const uint8_t RM = Bytes[0] & 7;
++      if (Mod == 3) {
++        return 1;
++      }
++      size_t Length = 1;
++      if (RM == 4) {
++        if (Bytes.size() < 2) {
++          return 0;
++        }
++        ++Length;
++        if (Mod == 0 && (Bytes[1] & 7) == 5) {
++          Length += 4;
++        }
++      } else if (Mod == 0 && RM == 5) {
++        Length += 4;
++      }
++      Length += Mod == 1 ? 1 : Mod == 2 ? 4 : 0;
++      return Length <= Bytes.size() ? Length : 0;
++    };
++
++    size_t Length = 0;
++    switch (Code[0]) {
++    case 0xC3: Ret = true; Length = 1; break; // ret
++    case 0xC2: Ret = true; Length = 3; break; // ret imm16
++    case 0x90:                                // nop
++    case 0xCC: Length = 1; break;             // int3
++    case 0xEB: Length = 2; break;             // jmp rel8
++    case 0xE8:                                // call rel32
++    case 0xE9: Length = 5; break;             // jmp rel32
++    case 0x0F:
++      if (Code.size() >= 2 && Code[1] == 0x05) { // syscall
++        Length = 2;
++      } else if (Code.size() >= 3 && Code[1] == 0x1F && ((Code[2] >> 3) & 7) == 0) { // nop r/m
++        const auto ModRM = ModRMLength(Code.subspan(2));
++        Length = ModRM ? 2 + ModRM : 0;
++      }
++      break;
++    case 0xFF:
++      if (Code.size() >= 2 && (((Code[1] >> 3) & 7) == 2 || ((Code[1] >> 3) & 7) == 4)) { // call/jmp r/m
++        const auto ModRM = ModRMLength(Code.subspan(1));
++        Length = ModRM ? 1 + ModRM : 0;
++      }
++      break;
++    default:
++      if (Code[0] >= 0x70 && Code[0] <= 0x7F) { // jcc rel8
++        Length = 2;
++      }
++      break;
++    }
++    return Length <= Code.size() ? Length : 0;
++  }
++
++  // True if the bytes before Address end with a call instruction (rel32, or an indirect call through a register or
++  // memory), which is what a return address on the stack follows.
++  bool FollowsCall(std::span<const uint8_t> Before) {
++    const size_t Size = Before.size();
++    if (Size >= 5 && Before[Size - 5] == 0xE8) {
++      return true;
++    }
++    for (size_t Length : {2, 3, 4, 6, 7}) {
++      if (Size < Length || Before[Size - Length] != 0xFF) {
++        continue;
++      }
++      bool Ret;
++      const auto Call = Before.subspan(Size - Length);
++      if (((Call[1] >> 3) & 7) == 2 && SweepInstructionLength(Call, Ret) == Length) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  // Trap sites (and pairs of trap site and return address) whose resume code was compiled already, process-wide since
++  // compiled code is shared by all threads. Direct-mapped: a collision only means compiling once more, or not at all.
++  constexpr size_t ResumeCompiledSize = 4096;
++  std::array<std::atomic<uint64_t>, ResumeCompiledSize> ResumeCompiled {};
++
++  bool FirstTimeResume(uint64_t Site, uint64_t ReturnAddress) {
++    uint64_t Key = Site * 0x9E3779B97F4A7C15ULL ^ (ReturnAddress + 0x632BE59BD9B4E019ULL);
++    Key ^= Key >> 31;
++    Key *= 0xBF58476D1CE4E5B9ULL;
++    Key ^= Key >> 29;
++    Key |= 1;
++    auto& Slot = ResumeCompiled[(Key >> 7) % ResumeCompiledSize];
++    if (Slot.load(std::memory_order_relaxed) == Key) {
++      return false;
++    }
++    Slot.store(Key, std::memory_order_relaxed);
++    return true;
++  }
++} // namespace
++
++void SeccompEmulator::CompileTrapResume(FEX::HLE::ThreadStateObject* Thread, uint64_t SyscallRIP, uint64_t PostSyscallRIP) {
++  // The guest's SIGSYS handler usually resumes past the trapping syscall: at the next instruction, at a `ret` a few bytes
++  // further (Wine's syscall thunks return through the `ret` that follows their fallback call), and from there in the
++  // code that called the thunk. Each of these is compiled on first use in the process, which then happens after the
++  // syscall the handler emulates has taken effect (a thread that set an event stalls on the compile while the thread it
++  // woke runs warm code). Compile them now instead. Nothing is executed: the blocks are only added to the lookup cache,
++  // and one that is never reached stays unused like any other.
++  auto CTX = Thread->Thread->CTX;
++  auto Frame = Thread->Thread->CurrentFrame;
++  if (!Is64BitMode() || Frame->State.flags[FEXCore::X86State::RFLAG_TF_RAW_LOC]) {
++    // A single-stepping guest needs different blocks.
++    return;
++  }
++
++  // Readable and executable guest memory, outside the HighVA alias window (its pages are not mapped at their address).
++  auto ExecutableRange = [&](uint64_t Address) -> std::pair<uint64_t, uint64_t> {
++    if (HighVA::TouchesWindow(Address, 1)) {
++      return {0, 0};
++    }
++    auto Range = _SyscallHandler->QueryGuestExecutableRange(Thread->Thread, Address);
++    if (Range.Size == 0 || Address < Range.Base || Address - Range.Base >= Range.Size) {
++      return {0, 0};
++    }
++    return {Range.Base, Range.Base + Range.Size};
++  };
++
++  if (FirstTimeResume(SyscallRIP, 0)) {
++    const auto [Base, End] = ExecutableRange(PostSyscallRIP);
++    if (End) {
++      // The instruction after the syscall, and every `ret` in a short straight-line sweep after it. The sweep goes past
++      // returns and jumps (it only lists the addresses) and stops at the first byte it does not know.
++      constexpr size_t Window = 32;
++      std::array<uint8_t, Window> Code {};
++      const size_t Size = std::min<uint64_t>(Window, End - PostSyscallRIP);
++      fextl::vector<uint64_t> Targets {PostSyscallRIP};
++      if (FaultSafeUserMemAccess::CopyFromUser(Code.data(), reinterpret_cast<const void*>(PostSyscallRIP), Size) == 0) {
++        for (size_t Offset = 0; Offset < Size;) {
++          bool Ret;
++          const auto Length = SweepInstructionLength(std::span {Code}.subspan(Offset, Size - Offset), Ret);
++          if (Length == 0) {
++            break;
++          }
++          if (Ret && Offset != 0) {
++            Targets.push_back(PostSyscallRIP + Offset);
++          }
++          Offset += Length;
++        }
++      }
++      for (auto Target : Targets) {
++        CTX->CompileRIP(Thread->Thread, Target);
++      }
++    }
++  }
++
++  // The return address on top of the stack, if it follows a call instruction in executable memory.
++  uint64_t ReturnAddress {};
++  const uint64_t RSP = Frame->State.gregs[FEXCore::X86State::REG_RSP];
++  if (FaultSafeUserMemAccess::CopyFromUser(&ReturnAddress, reinterpret_cast<const void*>(RSP), sizeof(ReturnAddress)) != 0 ||
++      !FirstTimeResume(SyscallRIP, ReturnAddress)) {
++    return;
++  }
++  const auto [Base, End] = ExecutableRange(ReturnAddress);
++  if (!End) {
++    return;
++  }
++  std::array<uint8_t, 7> Before {};
++  const size_t Size = std::min<uint64_t>(Before.size(), ReturnAddress - Base);
++  if (Size == 0 || FaultSafeUserMemAccess::CopyFromUser(Before.data(), reinterpret_cast<const void*>(ReturnAddress - Size), Size) != 0 ||
++      !FollowsCall(std::span {Before}.first(Size))) {
++    return;
++  }
++  CTX->CompileRIP(Thread->Thread, ReturnAddress);
++}
++
+ void SeccompEmulator::ForceExitSignal(FEX::HLE::ThreadStateObject* Thread, int Signal) {
+   uint64_t Mask = 1ULL << (Signal - 1);
+   SignalDelegation->GuestSigProcMask(Thread, SIG_UNBLOCK, &Mask, nullptr);
+@@ -510,6 +693,7 @@ SeccompEmulator::ExecuteFilter(FEXCore::Core::CpuStateFrame* Frame, uint64_t JIT
+     break;
+   }
+   case SECCOMP_RET_TRAP: {
++    CompileTrapResume(Thread, RIP, PostSyscallRIP);
+     QueueTrapSignal(Thread, 1 /* SYS_SECCOMP */, DataMasked, PostSyscallRIP, Args->Argument[0], Arch);
+ 
+     // A trapped syscall is never executed: the kernel skips it after syscall_rollback(), which leaves the syscall number
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Seccomp/SeccompEmulator.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/Seccomp/SeccompEmulator.h
+index 9039bdc66..01b5bc19a 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Seccomp/SeccompEmulator.h
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Seccomp/SeccompEmulator.h
+@@ -106,6 +106,8 @@ private:
+   void QueueTrapSignal(FEX::HLE::ThreadStateObject* Thread, int Code, uint32_t Errno, uint64_t PostSyscallRIP, uint64_t SyscallNumber,
+                        uint32_t Arch);
+   // force_exit_sig(): kill the process with Signal regardless of its handler and mask.
++  // Compiles the code the guest's SIGSYS handler is likely to resume at, before the signal is delivered.
++  void CompileTrapResume(FEX::HLE::ThreadStateObject* Thread, uint64_t SyscallRIP, uint64_t PostSyscallRIP);
+   void ForceExitSignal(FEX::HLE::ThreadStateObject* Thread, int Signal);
+ 
+   // Multiple filter instruction count penalty.
+-- 
+2.43.0
+

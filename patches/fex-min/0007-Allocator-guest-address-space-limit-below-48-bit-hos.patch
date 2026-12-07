@@ -1,0 +1,442 @@
+From dc7324fd4547ff7240267b1721569fae62d91077 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Mon, 23 Nov 2026 22:57:30 +0530
+Subject: [PATCH 07/14] Allocator: guest address-space limit below 48-bit host
+ VA
+
+End the 64-bit guest's address space at 5/8 of the host VA (randomized
+below 1 GiB): guest mmap/munmap/mprotect/mremap/shmat past it fail as past
+TASK_SIZE, the guest stack, VDSO and FEX's trampoline page are placed
+below it, FEX's own memory stays above it. The range reservation and
+malloc hooks are glibc-host paths; on bionic the next commits leave the
+range to the kernel.
+
+From 0a0690bbb and 8489da278.
+---
+ FEXCore/Source/Utils/Allocator.cpp            | 99 ++++++++++++++++++-
+ FEXCore/include/FEXCore/Utils/Allocator.h     |  8 +-
+ Source/Tools/FEXInterpreter/ELFCodeLoader.h   |  4 +
+ .../LinuxSyscalls/GuestMaps.cpp               | 10 +-
+ .../LinuxSyscalls/PtraceEmu.cpp               |  7 +-
+ .../LinuxSyscalls/SyscallsSMCTracking.cpp     | 12 +++
+ .../LinuxSyscalls/x64/Memory.cpp              | 33 +++++++
+ .../Tools/LinuxEmulation/VDSO_Emulation.cpp   | 21 +++-
+ 8 files changed, 182 insertions(+), 12 deletions(-)
+
+diff --git a/FEXCore/Source/Utils/Allocator.cpp b/FEXCore/Source/Utils/Allocator.cpp
+index 519622326..aedc85af7 100644
+--- a/FEXCore/Source/Utils/Allocator.cpp
++++ b/FEXCore/Source/Utils/Allocator.cpp
+@@ -23,6 +23,8 @@
+ #include <fcntl.h>
+ #ifndef _WIN32
+ #include <sys/mman.h>
++#include <sys/personality.h>
++#include <sys/random.h>
+ #include <sys/resource.h>
+ #include <sys/user.h>
+ #include <unistd.h>
+@@ -46,8 +48,28 @@ using GLIBC_FREE_Hook = void (*)(void*, const void* caller);
+ 
+ static fextl::unique_ptr<Alloc::HostAllocator> Alloc64 {};
+ 
++// The jemalloc that replaces glibc's malloc in FEX maps its memory through these (External/jemalloc_glibc/src/pages.c);
++// absent when it is not built in.
++extern "C" {
++using JEMmapHook = void* (*)(void*, size_t, int, int, int, off_t);
++using JEMunmapHook = int (*)(void*, size_t);
++__attribute__((weak)) extern JEMmapHook __mmap_hook;
++__attribute__((weak)) extern JEMunmapHook __munmap_hook;
++}
++
++// See GetGuestVALimit. Memory below it that FEX maps for itself comes from the kernel (FEX_mmap's fallbacks).
++static uintptr_t GuestVALimit {};
++
+ static void* FEX_mmap(void* addr, size_t length, int prot, int flags, int fd, off_t offset) {
+   void* Result = Alloc64->Mmap(addr, length, prot, flags, fd, offset);
++  if (Result == reinterpret_cast<void*>(-ENOMEM) && GuestVALimit) {
++    // The reserved range is full, or a fixed mapping is over FEX memory that the kernel placed before the range was
++    // reserved: let the kernel handle it.
++    Result = ::mmap(addr, length, prot, flags, fd, offset);
++    if (Result == MAP_FAILED) {
++      return MAP_FAILED;
++    }
++  }
+   if (Result >= (void*)-4096) {
+     errno = -(uint64_t)Result;
+     return (void*)-1;
+@@ -71,6 +93,10 @@ void VirtualName(const char* Name, void* Ptr, size_t Size) {
+ }
+ 
+ static int FEX_munmap(void* addr, size_t length) {
++  if (GuestVALimit && reinterpret_cast<uintptr_t>(addr) < GuestVALimit) {
++    // From FEX_mmap's fallback: the allocator does not know it.
++    return ::munmap(addr, length);
++  }
+   int Result = Alloc64->Munmap(addr, length);
+ 
+   if (Result != 0) {
+@@ -96,6 +122,10 @@ void SetupHooks(size_t PageSize) {
+ }
+ 
+ void ClearHooks() {
++  if (GuestVALimit && &__mmap_hook && &__munmap_hook) {
++    __mmap_hook = ::mmap;
++    __munmap_hook = ::munmap;
++  }
+   SetupAllocatorHooks(::mmap, ::munmap);
+   FEXCore::Allocator::mmap = ::mmap;
+   FEXCore::Allocator::munmap = ::munmap;
+@@ -350,10 +380,73 @@ fextl::vector<MemoryRegion> StealMemoryRegion(uintptr_t Begin, uintptr_t End) {
+   return Regions;
+ }
+ 
++// A host below 48-bit VA (AArch64 with 39-bit VA) has no upper half above the x86-64 user limit to keep FEX in. Left to
++// the kernel, FEX's own mappings (JIT code buffers, lookup caches, its allocator's 512 MB spans, thread stacks) come from
++// the same top-down mmap area as the guest's and interleave with them: a guest library ends up between gigabytes of FEX
++// memory, which the guest's /proc/self/maps does not list, and a program that looks for free pages next to a library
++// (a hook trampoline within rel32 reach, a loader placing a segment) finds none.
++//
++// Reserve about the top three eighths of the address space for FEX instead: before the guest is loaded everything there is
++// FEX's (its ELF or the loader at ELF_ET_DYN_BASE, two thirds up, the host libraries at mmap_base, the stack, the host
++// vdso). The guest's address space ends at that limit, as an x86-64 one ends at TASK_SIZE: the kernel places the
++// guest's mappings below it, FEX's memory comes from the reserved range above it, and the guest's top-down area looks
++// as it does natively. The lower half (Wine's Windows views on such a host) is not touched.
++static fextl::vector<MemoryRegion> SetupTopAllocatorBelow48Bit(size_t PageSize, size_t Bits) {
++  const uintptr_t Top = 1ULL << Bits;
++  const uintptr_t Middle = Top / 2;
++  // 5/8 of the way up (0x50'0000'0000 on a 39-bit host), below the kernel's ELF_ET_DYN_BASE, where the lowest host
++  // mapping is (2/3 up on AArch64). The kernel's mmap_base randomization no longer reaches the guest, whose top-down area
++  // now starts at the limit: lower the limit by a random amount below 1 GiB, in 64 KiB steps, unless the process runs
++  // with ADDR_NO_RANDOMIZE.
++  const uintptr_t MaxLimit = Middle + Top / 8;
++  uint64_t Random {};
++  if ((personality(0xffffffff) & ADDR_NO_RANDOMIZE) || getrandom(&Random, sizeof(Random), 0) != sizeof(Random)) {
++    Random = 0;
++  }
++  const uintptr_t Limit = MaxLimit - ((Random & ((1ULL << 14) - 1)) << 16);
++
++  const int MapsFD = open("/proc/self/maps", O_RDONLY);
++  if (MapsFD == -1) {
++    return {};
++  }
++  // The first gap at or above the middle ends at the lowest mapping there.
++  auto Gaps = CollectMemoryGaps(Middle, Top, MapsFD);
++  close(MapsFD);
++  uintptr_t Lowest = Middle;
++  if (!Gaps.empty() && reinterpret_cast<uintptr_t>(Gaps.front().Ptr) == Middle) {
++    Lowest = Middle + Gaps.front().Size;
++  }
++  if (Lowest < MaxLimit) {
++    // Something of FEX's is in the guest's part already: keep the previous behaviour.
++    return {};
++  }
++
++  auto Regions = StealMemoryRegion(Limit, Top);
++  if (Regions.empty()) {
++    return {};
++  }
++
++  Alloc64 = Alloc::OSAllocator::Create64BitAllocatorWithRegions(Regions);
++  GuestVALimit = Limit;
++  AssignHookOverrides(PageSize);
++  // FEX's malloc as well: its memory is FEX's too, and a hole it unmapped in the reserved range could otherwise be
++  // handed to the guest.
++  if (&__mmap_hook && &__munmap_hook) {
++    __mmap_hook = FEX_mmap;
++    __munmap_hook = FEX_munmap;
++  }
++
++  return Regions;
++}
++
++uintptr_t GetGuestVALimit() {
++  return GuestVALimit;
++}
++
+ fextl::vector<MemoryRegion> Setup48BitAllocatorIfExists(size_t PageSize) {
+   size_t Bits = FEXCore::Allocator::GetHostVABits();
+   if (Bits < 48) {
+-    return {};
++    return SetupTopAllocatorBelow48Bit(PageSize, Bits);
+   }
+ 
+   uintptr_t Begin48BitVA = 0x0'8000'0000'0000ULL;
+@@ -370,6 +463,10 @@ fextl::vector<MemoryRegion> Setup48BitAllocatorIfExists(size_t PageSize) {
+ }
+ 
+ void ReclaimMemoryRegion(const fextl::vector<MemoryRegion>& Regions) {
++  if (GuestVALimit) {
++    // The range below 48 bits also holds FEX's malloc memory, which is still in use until the process exits.
++    return;
++  }
+   for (const auto& Region : Regions) {
+     ::munmap(Region.Ptr, Region.Size);
+   }
+diff --git a/FEXCore/include/FEXCore/Utils/Allocator.h b/FEXCore/include/FEXCore/Utils/Allocator.h
+index 50dbaac3c..0776c599c 100644
+--- a/FEXCore/include/FEXCore/Utils/Allocator.h
++++ b/FEXCore/include/FEXCore/Utils/Allocator.h
+@@ -73,9 +73,15 @@ FEX_DEFAULT_VISIBILITY void ReclaimMemoryRegion(const fextl::vector<MemoryRegion
+ // x86-64 canonical addresses with bit 48 set will sign extend the address (Ignoring LA57)
+ // AArch64 canonical addresses are only up to bits 48/52 with the remainder being other things
+ // Use this to reserve the top 128TB of VA so the guest never see it
+-// Returns nullptr on host VA < 48bits
++// On a host below 48 bits there is no such spare half: about the top three eighths of the host address space (where FEX's
++// own ELF or loader, the host libraries and the stack already are) are reserved instead, and the guest's address space
++// ends where that range starts (see GetGuestVALimit).
+ FEX_DEFAULT_VISIBILITY fextl::vector<MemoryRegion> Setup48BitAllocatorIfExists(size_t PageSize);
+ 
++// The end of the 64-bit guest's address space when Setup48BitAllocatorIfExists reserved the top of a host below 48 bits
++// for FEX, 0 otherwise. Everything from there to the host limit is FEX's: the guest is not given memory there.
++FEX_DEFAULT_VISIBILITY uintptr_t GetGuestVALimit();
++
+ #ifndef _WIN32
+ FEX_DEFAULT_VISIBILITY void RegisterTLSData(FEXCore::Core::InternalThreadState* Thread);
+ FEX_DEFAULT_VISIBILITY void UninstallTLSData(FEXCore::Core::InternalThreadState* Thread);
+diff --git a/Source/Tools/FEXInterpreter/ELFCodeLoader.h b/Source/Tools/FEXInterpreter/ELFCodeLoader.h
+index 5850c83d5..36053e3c5 100644
+--- a/Source/Tools/FEXInterpreter/ELFCodeLoader.h
++++ b/Source/Tools/FEXInterpreter/ELFCodeLoader.h
+@@ -464,6 +464,10 @@ public:
+ 
+       // Calculate the highest point the stack could go.
+       StackHint = (1ULL << VABits) - FULL_STACK_SIZE;
++      if (auto Limit = FEXCore::Allocator::GetGuestVALimit()) {
++        // The top of a host below 48-bit VA is FEX's.
++        StackHint = Limit - FULL_STACK_SIZE;
++      }
+     } else {
+       // Needs to be under the 4GB VA space.
+       StackHint = 0x1'0000'0000ULL - FULL_STACK_SIZE;
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestMaps.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestMaps.cpp
+index ce75ed10a..eb7c2e108 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestMaps.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/GuestMaps.cpp
+@@ -106,7 +106,7 @@ namespace {
+     const int FD = Sidecar::Create(FileName(Pid));
+     if (FD >= 0) {
+       if (::ftruncate(FD, FileSize) == 0) {
+-        Map = ::mmap(nullptr, FileSize, PROT_READ | PROT_WRITE, MAP_SHARED, FD, 0);
++        Map = FEXCore::Allocator::mmap(nullptr, FileSize, PROT_READ | PROT_WRITE, MAP_SHARED, FD, 0);
+       }
+       ::close(FD);
+       if (Map == MAP_FAILED) {
+@@ -115,7 +115,7 @@ namespace {
+     }
+     Published = Map != MAP_FAILED;
+     if (Map == MAP_FAILED) {
+-      Map = ::mmap(nullptr, FileSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
++      Map = FEXCore::Allocator::mmap(nullptr, FileSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+     }
+     if (Map == MAP_FAILED) {
+       return false;
+@@ -276,7 +276,7 @@ namespace {
+   // mapped (an execve failure: another thread may be inside a self Snapshot).
+   void Rebuild(const VMATracking::VMATracking& Tracking, bool UnmapOld) {
+     if (UnmapOld) {
+-      ::munmap(Hdr, FileSize);
++      FEXCore::Allocator::munmap(Hdr, FileSize);
+     }
+     Hdr = nullptr;
+     std::vector<Range> Ranges;
+@@ -313,7 +313,7 @@ namespace {
+     struct stat St {};
+     void* Map = MAP_FAILED;
+     if (::fstat(FD, &St) == 0 && static_cast<uint64_t>(St.st_size) >= FileSize) {
+-      Map = ::mmap(nullptr, FileSize, PROT_READ, MAP_SHARED, FD, 0);
++      Map = FEXCore::Allocator::mmap(nullptr, FileSize, PROT_READ, MAP_SHARED, FD, 0);
+     }
+     ::close(FD);
+     if (Map == MAP_FAILED) {
+@@ -326,7 +326,7 @@ namespace {
+       const uint64_t StartTime = ReadStartTime(Tgid);
+       Ok = StartTime != 0 && H->StartTime == StartTime && CopyFrom(H, Out);
+     }
+-    ::munmap(Map, FileSize);
++    FEXCore::Allocator::munmap(Map, FileSize);
+     return Ok;
+   }
+ } // namespace
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
+index 64d895971..f29430de7 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
+@@ -13,6 +13,7 @@ $end_info$
+ 
+ #include <FEXCore/Core/CoreState.h>
+ #include <FEXCore/Core/X86Enums.h>
++#include <FEXCore/Utils/Allocator.h>
+ 
+ #include <elf.h>
+ #include <fcntl.h>
+@@ -295,7 +296,7 @@ namespace {
+       return;
+     }
+     if (::ftruncate(fd, 4096) == 0) {
+-      void* Page = ::mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++      void* Page = FEXCore::Allocator::mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+       if (Page != MAP_FAILED) {
+         std::memcpy(Page, &StaticState, sizeof(SharedState));
+         Current = static_cast<SharedState*>(Page);
+@@ -391,7 +392,7 @@ namespace {
+     Remote R;
+     const int fd = OpenSidecar("state", Pid, O_RDWR);
+     if (fd >= 0) {
+-      void* Page = ::mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++      void* Page = FEXCore::Allocator::mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+       ::close(fd);
+       if (Page != MAP_FAILED) {
+         R.Mapped = static_cast<uint8_t*>(Page);
+@@ -415,7 +416,7 @@ namespace {
+     auto It = Remotes.find(Pid);
+     if (It != Remotes.end()) {
+       if (It->second.Mapped) {
+-        ::munmap(It->second.Mapped, 4096);
++        FEXCore::Allocator::munmap(It->second.Mapped, 4096);
+       }
+       Remotes.erase(It);
+     }
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
+index 08188d367..19d4b451b 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
+@@ -24,6 +24,7 @@ $end_info$
+ #include "LinuxSyscalls/HighVAAlias.h"
+ 
+ #include <FEXCore/Debug/InternalThreadState.h>
++#include <FEXCore/Utils/Allocator.h>
+ #include <FEXCore/Utils/LogManager.h>
+ #include <FEXCore/Utils/MathUtils.h>
+ #include <FEXCore/Utils/SignalScopeGuards.h>
+@@ -448,6 +449,17 @@ void* SyscallHandler::GuestMmap(bool Is64Bit, FEXCore::Core::InternalThreadState
+       if (Result == ~0ULL) {
+         return reinterpret_cast<void*>(-errno);
+       }
++      // Above FEXCore::Allocator::GetGuestVALimit the address space is FEX's. A hole there (memory FEX released with a
++      // plain munmap) is not the guest's to use: keep it reserved and let the kernel place the mapping again.
++      const uint64_t GuestLimit = FEXCore::Allocator::GetGuestVALimit();
++      while (GuestLimit && !(flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) && Result + Size > GuestLimit &&
++             Result < (1ULL << FEXCore::Allocator::GetHostVABits())) {
++        ::mmap(reinterpret_cast<void*>(Result), Size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
++        Result = reinterpret_cast<uint64_t>(::mmap(nullptr, length, prot, flags, fd, offset));
++        if (Result == ~0ULL) {
++          return reinterpret_cast<void*>(-errno);
++        }
++      }
+     }
+ 
+     LateMetadata = TrackMmap(Thread, Result, length, prot, flags, fd, offset, CachedSection);
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/x64/Memory.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/x64/Memory.cpp
+index ed019709e..2faa546be 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/x64/Memory.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/x64/Memory.cpp
+@@ -11,6 +11,7 @@ $end_info$
+ #include <FEXCore/Core/Context.h>
+ #include <FEXCore/Debug/InternalThreadState.h>
+ 
++#include <cerrno>
+ #include <sys/mman.h>
+ #include <sys/shm.h>
+ #include <unistd.h>
+@@ -22,26 +23,58 @@ $end_info$
+ 
+ namespace FEX::HLE::x64 {
+ 
++// On a host below 48-bit VA the top of the address space is FEX's (FEXCore::Allocator::GetGuestVALimit): like the range
++// above TASK_SIZE on x86-64, the guest can neither map, change nor unmap anything there, and gets the errors Linux gives
++// for addresses past TASK_SIZE.
++static bool PastGuestLimit(const void* Addr, uint64_t Length) {
++  const uint64_t Limit = FEXCore::Allocator::GetGuestVALimit();
++  if (!Limit) {
++    return false;
++  }
++  const uint64_t HostTop = 1ULL << FEXCore::Allocator::GetHostVABits();
++  const uint64_t Start = reinterpret_cast<uint64_t>(Addr);
++  const uint64_t Size = FEXCore::AlignUp(Length, FEXCore::Utils::FEX_PAGE_SIZE);
++  return Start < HostTop && (Size > HostTop - Start || Start + Size > Limit);
++}
++
+ void RegisterMemory(FEX::HLE::SyscallHandler* Handler) {
+   REGISTER_SYSCALL_IMPL_X64(
+     mmap, [](FEXCore::Core::CpuStateFrame* Frame, void* addr, size_t length, int prot, int flags, int fd, off_t offset) -> uint64_t {
++      if ((flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) && PastGuestLimit(addr, length)) {
++        return -ENOMEM;
++      }
+       return (uint64_t)FEX::HLE::_SyscallHandler->GuestMmap(Frame->Thread, addr, length, prot, flags, fd, offset);
+     });
+ 
+   REGISTER_SYSCALL_IMPL_X64(munmap, [](FEXCore::Core::CpuStateFrame* Frame, void* addr, size_t length) -> uint64_t {
++    if (PastGuestLimit(addr, length)) {
++      return -EINVAL;
++    }
+     return FEX::HLE::_SyscallHandler->GuestMunmap(Frame->Thread, addr, length);
+   });
+ 
+   REGISTER_SYSCALL_IMPL_X64(
+     mremap, [](FEXCore::Core::CpuStateFrame* Frame, void* old_address, size_t old_size, size_t new_size, int flags, void* new_address) -> uint64_t {
++      if (PastGuestLimit(old_address, old_size ? old_size : 1)) {
++        return -EFAULT;
++      }
++      if ((flags & MREMAP_FIXED) && PastGuestLimit(new_address, new_size)) {
++        return -EINVAL;
++      }
+       return FEX::HLE::_SyscallHandler->GuestMremap(true, Frame->Thread, old_address, old_size, new_size, flags, new_address);
+     });
+ 
+   REGISTER_SYSCALL_IMPL_X64(mprotect, [](FEXCore::Core::CpuStateFrame* Frame, void* addr, size_t len, int prot) -> uint64_t {
++    if (PastGuestLimit(addr, len ? len : 1)) {
++      return -ENOMEM;
++    }
+     return FEX::HLE::_SyscallHandler->GuestMprotect(Frame->Thread, addr, len, prot);
+   });
+ 
+   REGISTER_SYSCALL_IMPL_X64(shmat, ([](FEXCore::Core::CpuStateFrame* Frame, int shmid, const void* shmaddr, int shmflg) -> uint64_t {
++                              if (shmaddr && PastGuestLimit(shmaddr, 1)) {
++                                return -EINVAL;
++                              }
+                               return FEX::HLE::_SyscallHandler->GuestShmat(true, Frame->Thread, shmid, shmaddr, shmflg);
+                             }));
+ 
+diff --git a/Source/Tools/LinuxEmulation/VDSO_Emulation.cpp b/Source/Tools/LinuxEmulation/VDSO_Emulation.cpp
+index cda90da8e..e08c5ed8e 100644
+--- a/Source/Tools/LinuxEmulation/VDSO_Emulation.cpp
++++ b/Source/Tools/LinuxEmulation/VDSO_Emulation.cpp
+@@ -699,8 +699,21 @@ static void LoadFEXGeneratedCode(FEXCore::Core::InternalThreadState* Thread, boo
+ 
+   if (Is64Bit) {
+     // 64bit mode can have its code anywhere
+-    auto Result =
+-      Handler->GuestMmap(Is64Bit, Thread, nullptr, Mapping->X86GeneratedCodeSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++    void* Hint {};
++    int Fixed {};
++    if (FEXCore::Allocator::GetGuestVALimit()) {
++      // The page is FEX's, not the program's (it is left out of /proc/self/maps): keep it with FEX's memory above the
++      // guest's address space, as the x86-64 vsyscall page is above TASK_SIZE, rather than in a hole between the
++      // program's mappings that the program cannot use.
++      Hint = FEXCore::Allocator::mmap(nullptr, Mapping->X86GeneratedCodeSize, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++      if (Hint == MAP_FAILED) {
++        Hint = nullptr;
++      } else {
++        Fixed = MAP_FIXED;
++      }
++    }
++    auto Result = Handler->GuestMmap(Is64Bit, Thread, Hint, Mapping->X86GeneratedCodeSize, PROT_READ | PROT_WRITE,
++                                     MAP_PRIVATE | MAP_ANONYMOUS | Fixed, -1, 0);
+ 
+     if (!FEX::HLE::HasSyscallError(Result)) {
+       Mapping->X86GeneratedCodePtr = Result;
+@@ -820,6 +833,10 @@ VDSOMapping LoadVDSOThunks(FEXCore::Core::InternalThreadState* Thread, bool Is64
+ 
+         // Calculate the highest point the vdso could go.
+         VDSOHint = (1ULL << VABits) - Mapping.VDSOSize;
++        if (auto Limit = FEXCore::Allocator::GetGuestVALimit()) {
++          // The top of a host below 48-bit VA is FEX's.
++          VDSOHint = Limit - Mapping.VDSOSize;
++        }
+       } else {
+         VDSOHint = 0x1'0000'0000ULL - Mapping.VDSOSize;
+       }
+-- 
+2.43.0
+

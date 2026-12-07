@@ -1,0 +1,334 @@
+From dd74c5e2f37f796cd0acae56fcbbb2b6f833a5e3 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Mon, 23 Nov 2026 14:44:39 +0530
+Subject: [PATCH 06/14] proc: emulated seccomp state in the status files of the
+ process and its tasks
+
+Seccomp_filters: reports the emulated filter count (FEX_NEEDSSECCOMP=1),
+and the emulated Seccomp:, Seccomp_filters: and TracerPid: lines apply to
+/proc/<own pid>/status, task/<tid>/status, thread-self and a forked child.
+
+From f578e5b0c and b8040e67f.
+---
+ .../EmulatedFiles/EmulatedFiles.cpp           |  72 +++++++++++--
+ .../LinuxSyscalls/ThreadManager.h             |  13 +++
+ eac-tests/proc-status/proc_status_test.c      | 102 ++++++++++++++++--
+ 3 files changed, 170 insertions(+), 17 deletions(-)
+
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
+index d329da333..324d495aa 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
+@@ -601,11 +601,11 @@ EmulatedFDManager::EmulatedFDManager(FEXCore::Context::Context* ctx)
+ 
+   // /proc/<pid>/status: on a real kernel this reports the process's own state, so the two debugger-facing lines
+   // must not be the host FEX process's values. Our host state is FEX's, not the emulated process's, so rewrite
+-  // Seccomp: to the emulated seccomp mode (ThreadStateObject::SeccompMode) and TracerPid: to the emulated
++  // Seccomp: and Seccomp_filters: to the emulated seccomp mode and filter count (ThreadStateObject::SeccompMode,
++  // ThreadStateObject::Filters) and TracerPid: to the emulated
+   // tracer state. Every other line is passed through from the host file unchanged: nothing else is fabricated.
+-  fextl::string procStatus = fextl::fmt::format("/proc/{}/status", getpid());
+-  FDReadCreators[procStatus] = &EmulatedFDManager::ProcStatus;
+-  FDReadCreators["/proc/self/status"] = &EmulatedFDManager::ProcStatus;
++  // The status files of this process and of its threads are matched in Open (OwnProcStatusTid), by the pid at the
++  // time of the open, so a forked child and /proc/<pid>/task/<tid>/status get the same treatment as /proc/self/status.
+ 
+   if (ThreadsConfig > 1) {
+     cpus_online = fextl::fmt::format("0-{}", ThreadsConfig - 1);
+@@ -671,6 +671,41 @@ static pid_t ThreadGroupOf(pid_t Id) {
+   return Tag ? static_cast<pid_t>(strtol(Tag + 6, nullptr, 10)) : Id;
+ }
+ 
++// "/proc/<pid>/status", "/proc/<tid>/status" or "/proc/<pid>/task/<tid>/status" (numeric form: "/proc/self/status"
++// and "/proc/thread-self/status" arrive resolved, see ProcMapsPathPid) of this process or one of its threads. Returns
++// the task the file describes (the pid for the process file, the thread otherwise), 0 for any other path.
++static pid_t OwnProcStatusTid(const char* Path) {
++  if (strncmp(Path, "/proc/", 6) != 0 || !isdigit(Path[6])) {
++    return 0;
++  }
++  const char* P = Path + 6;
++  pid_t Pid = 0;
++  while (isdigit(*P)) {
++    Pid = Pid * 10 + (*P - '0');
++    ++P;
++  }
++  pid_t Tid = Pid;
++  if (strncmp(P, "/task/", 6) == 0) {
++    P += 6;
++    if (!isdigit(*P)) {
++      return 0;
++    }
++    Tid = 0;
++    while (isdigit(*P)) {
++      Tid = Tid * 10 + (*P - '0');
++      ++P;
++    }
++  }
++  if (strcmp(P, "/status") != 0) {
++    return 0;
++  }
++  const pid_t Self = ::getpid();
++  if (ThreadGroupOf(Pid) != Self || (Tid != Pid && ThreadGroupOf(Tid) != Self)) {
++    return 0;
++  }
++  return Tid;
++}
++
+ // "/proc/<pid>/cmdline" or "/proc/<pid>/task/<tid>/cmdline" (numeric form, see ProcMapsPathPid).
+ static bool IsProcCmdlinePath(const char* Path) {
+   if (strncmp(Path, "/proc/", 6) != 0 || !isdigit(Path[6])) {
+@@ -741,6 +776,9 @@ int32_t EmulatedFDManager::Open(const char* pathname, int flags, uint32_t mode)
+   }
+ 
+   if (Creator == FDReadCreators.end()) {
++    if (pathname && OwnProcStatusTid(pathname)) {
++      return ProcStatus(CTX, AT_FDCWD, pathname, flags, mode);
++    }
+     if (pathname && FEX::HLE::GuestMaps::Mode() != FEX::HLE::GuestMaps::FilterMode::None && ProcMapsPathPid(pathname)) {
+       return ProcMaps(CTX, AT_FDCWD, pathname, flags, mode);
+     }
+@@ -895,8 +933,9 @@ int32_t EmulatedFDManager::ProcStatus(FEXCore::Context::Context* ctx, int32_t fd
+   char Buf[8192];
+   ssize_t Len = 0;
+   {
+-    // Read the host's own status (this FEX process), then patch the two lines that describe the emulated process.
+-    int HostFD = ::open("/proc/self/status", O_RDONLY | O_CLOEXEC);
++    // Read the host file of the task that was opened (this FEX process or one of its threads), then patch the lines
++    // that describe the emulated task.
++    int HostFD = ::open(pathname, O_RDONLY | O_CLOEXEC);
+     if (HostFD >= 0) {
+       Len = ::read(HostFD, Buf, sizeof(Buf) - 1);
+       ::close(HostFD);
+@@ -907,10 +946,22 @@ int32_t EmulatedFDManager::ProcStatus(FEXCore::Context::Context* ctx, int32_t fd
+   }
+   Buf[Len] = '\0';
+ 
+-  // Emulated seccomp mode (SECCOMP_MODE_DISABLED/STRICT/FILTER), matching seccomp(2)/prctl(PR_GET_SECCOMP).
++  // Emulated seccomp mode (SECCOMP_MODE_DISABLED/STRICT/FILTER), matching seccomp(2)/prctl(PR_GET_SECCOMP), of the
++  // task the file describes: the named thread, or for the process file its main thread (the kernel reports the
++  // thread-group leader there). The calling thread stands in when that thread is not tracked.
+   uint32_t SeccompMode = SECCOMP_MODE_DISABLED;
+-  if (auto* Thread = FEX::HLE::ThreadManager::GetCurrentThreadObject()) {
+-    SeccompMode = Thread->SeccompMode;
++  size_t SeccompFilters = 0;
++  const pid_t Tid = OwnProcStatusTid(pathname);
++  const bool Found = Tid && FEX::HLE::_SyscallHandler &&
++                     FEX::HLE::_SyscallHandler->TM.WithThread(Tid, [&](FEX::HLE::ThreadStateObject* Thread) {
++                       SeccompMode = Thread->SeccompMode;
++                       SeccompFilters = Thread->Filters.size();
++                     });
++  if (!Found) {
++    if (auto* Thread = FEX::HLE::ThreadManager::GetCurrentThreadObject()) {
++      SeccompMode = Thread->SeccompMode;
++      SeccompFilters = Thread->Filters.size();
++    }
+   }
+ 
+   fextl::string Out;
+@@ -921,6 +972,9 @@ int32_t EmulatedFDManager::ProcStatus(FEXCore::Context::Context* ctx, int32_t fd
+     const size_t LineLen = Eol ? static_cast<size_t>(Eol - Cursor) + 1 : strlen(Cursor);
+     if (strncmp(Cursor, "Seccomp:", 8) == 0) {
+       Out += fextl::fmt::format("Seccomp:\t{}\n", SeccompMode);
++    } else if (strncmp(Cursor, "Seccomp_filters:", 16) == 0) {
++      // The number of filters attached to the task (kernels since 5.9), which are the emulated ones.
++      Out += fextl::fmt::format("Seccomp_filters:\t{}\n", SeccompFilters);
+     } else if (strncmp(Cursor, "TracerPid:", 10) == 0) {
+       // Linux reports the pid of the process's *ptracer* (fs/proc/array.c task_state -> ptrace_parent). If the
+       // emulated process is traced by an in-guest tracer (PtraceEmu emulates PTRACE_TRACEME/SYSCALL), the host
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
+index d0b0d7c93..20fd426d9 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
+@@ -308,6 +308,19 @@ public:
+     return &Threads;
+   }
+ 
++  ///< Calls Fn with the tracked thread whose TID is `TID`, under the thread-creation lock. False if there is none.
++  template<typename F>
++  bool WithThread(uint32_t TID, F&& Fn) {
++    std::lock_guard lk(ThreadCreationMutex);
++    for (auto* Thread : Threads) {
++      if (Thread->ThreadInfo.TID.load(std::memory_order_relaxed) == TID) {
++        Fn(Thread);
++        return true;
++      }
++    }
++    return false;
++  }
++
+ private:
+   // Accounts one code-range invalidation (count and cycles) to the calling thread's live stats.
+   struct InvalidationStats {
+diff --git a/eac-tests/proc-status/proc_status_test.c b/eac-tests/proc-status/proc_status_test.c
+index 11f305223..003777f28 100644
+--- a/eac-tests/proc-status/proc_status_test.c
++++ b/eac-tests/proc-status/proc_status_test.c
+@@ -30,7 +30,7 @@ static inline i64 sc6(i64 nr, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
+   __asm__ volatile("syscall" : "=a"(ret) : "a"(nr), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory");
+   return ret;
+ }
+-enum { SYS_read = 0, SYS_write = 1, SYS_open = 2, SYS_close = 3, SYS_getpid = 39, SYS_clone = 56, SYS_wait4 = 61, SYS_prctl = 157, SYS_exit = 60, SYS_execve = 59, SYS_seccomp = 317, SYS_exit_group = 231 };
++enum { SYS_read = 0, SYS_write = 1, SYS_open = 2, SYS_close = 3, SYS_getpid = 39, SYS_clone = 56, SYS_wait4 = 61, SYS_prctl = 157, SYS_exit = 60, SYS_execve = 59, SYS_seccomp = 317, SYS_exit_group = 231, SYS_gettid = 186 };
+ #elif defined(__aarch64__)
+ static inline i64 sc6(i64 nr, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
+   register i64 x8 __asm__("x8") = nr;
+@@ -43,7 +43,7 @@ static inline i64 sc6(i64 nr, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
+   __asm__ volatile("svc 0" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5) : "memory");
+   return x0;
+ }
+-enum { SYS_read = 63, SYS_write = 64, SYS_openat = 56, SYS_close = 57, SYS_getpid = 172, SYS_clone = 220, SYS_wait4 = 260, SYS_prctl = 167, SYS_exit = 93, SYS_execve = 221, SYS_seccomp = 277, SYS_exit_group = 94 };
++enum { SYS_read = 63, SYS_write = 64, SYS_openat = 56, SYS_close = 57, SYS_getpid = 172, SYS_clone = 220, SYS_wait4 = 260, SYS_prctl = 167, SYS_exit = 93, SYS_execve = 221, SYS_seccomp = 277, SYS_exit_group = 94, SYS_gettid = 178 };
+ #else
+ #error "x86-64 and aarch64 only"
+ #endif
+@@ -88,14 +88,14 @@ static void check(int ok, const char* what) {
+   out(ok ? "PASS: " : "FAIL: "); out(what); out("\n"); if (!ok) ++failures;
+ }
+ 
+-// Reads /proc/self/status and copies the value of the line that starts with `key` (the text after the colon, with
+-// leading blanks removed) into outval. Returns 0 on success, -1 if the file or the key was not found.
+-static int status_value(const char* key, char* outval, u64 outsz) {
+-  static char buf[8192];
++// Reads the status file `path` and copies the value of the line that starts with `key` (the text after the colon,
++// with leading blanks removed) into outval. Returns 0 on success, -1 if the file or the key was not found.
++static int status_value_at(const char* path, const char* key, char* outval, u64 outsz) {
++  char buf[8192];
+ #if defined(__x86_64__)
+-  i64 fd = sc3(SYS_open, (i64)"/proc/self/status", 0, 0);
++  i64 fd = sc3(SYS_open, (i64)path, 0, 0);
+ #else
+-  i64 fd = sc4(SYS_openat, -100 /* AT_FDCWD */, (i64)"/proc/self/status", 0, 0);   // aarch64 has no open()
++  i64 fd = sc4(SYS_openat, -100 /* AT_FDCWD */, (i64)path, 0, 0);   // aarch64 has no open()
+ #endif
+   if (fd < 0) return -1;
+   i64 n = sc3(SYS_read, fd, (i64)buf, sizeof(buf) - 1);
+@@ -116,8 +116,42 @@ static int status_value(const char* key, char* outval, u64 outsz) {
+   }
+   return -1;
+ }
++static int status_value(const char* key, char* outval, u64 outsz) { return status_value_at("/proc/self/status", key, outval, outsz); }
+ static int status_has(const char* key) { char v[64]; return status_value(key, v, sizeof(v)) == 0 && v[0]; }
+ static i64 parse_dec(const char* s) { i64 v = 0; while (*s >= '0' && *s <= '9') v = v * 10 + (*s++ - '0'); return v; }
++// The decimal value of `key` in `path`, -1 if absent.
++static i64 status_dec_at(const char* path, const char* key) { char v[64]; return status_value_at(path, key, v, sizeof(v)) == 0 ? parse_dec(v) : -1; }
++
++// Appends the decimal `v` to the string at `p`, returns the new end.
++static char* append_dec(char* p, i64 v) {
++  char b[24];
++  int n = 0;
++  if (!v) b[n++] = '0';
++  while (v) { b[n++] = '0' + (v % 10); v /= 10; }
++  while (n) *p++ = b[--n];
++  *p = 0;
++  return p;
++}
++static char* append_str(char* p, const char* s) { while (*s) *p++ = *s++; *p = 0; return p; }
++// "/proc/<pid>/status" or, with tid > 0, "/proc/<pid>/task/<tid>/status".
++static void status_path(char* out, i64 pid, i64 tid) {
++  char* p = append_dec(append_str(out, "/proc/"), pid);
++  if (tid > 0) p = append_dec(append_str(p, "/task/"), tid);
++  append_str(p, "/status");
++}
++
++// The own-task status files, named by number instead of through "self", must read exactly what /proc/self/status
++// reads for the emulated lines: on a real kernel they are the same file (the process's, or one of its threads').
++// Returns the number of mismatches and prints them.
++static int compare_with_self(const char* path, const char* what) {
++  static const char* keys[] = {"Seccomp:", "Seccomp_filters:", "TracerPid:", "NoNewPrivs:"};
++  int bad = 0;
++  for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
++    const i64 a = status_dec_at("/proc/self/status", keys[i]), b = status_dec_at(path, keys[i]);
++    if (a != b) { out("  ("); out(what); out(" "); out(path); out(": "); out(keys[i]); out(" "); outdec(b); out(", /proc/self/status "); outdec(a); out(")\n"); ++bad; }
++  }
++  return bad;
++}
+ 
+ // Installs a filter that allows everything: enough for the kernel (and FEX) to enter SECCOMP_MODE_FILTER.
+ static i64 install_filter(void) {
+@@ -155,10 +189,18 @@ __asm__(".text\n.balign 16\n.globl clone_thread\nclone_thread:\n"
+ // exactly like the main thread's. The child runs on its own stack and hands the value back through a shared
+ // variable (CLONE_VM), so the parent can check what the thread saw without parsing /proc.
+ static volatile i64 thread_seccomp = -2;
++// What the thread read from its own /proc/<pid>/task/<tid>/status and /proc/thread-self/status.
++static volatile i64 thread_task_seccomp = -2, thread_task_pid = -2, thread_self_seccomp = -2, thread_tid = -2;
+ static volatile int thread_done;
+ static void thread_body(void) {
+   char v[64];
++  char path[64];
+   thread_seccomp = (status_value("Seccomp:", v, sizeof(v)) == 0) ? parse_dec(v) : -1;
++  thread_tid = sc1(SYS_gettid, 0);
++  status_path(path, sc1(SYS_getpid, 0), thread_tid);
++  thread_task_seccomp = status_dec_at(path, "Seccomp:");
++  thread_task_pid = status_dec_at(path, "Pid:");
++  thread_self_seccomp = status_dec_at("/proc/thread-self/status", "Seccomp:");
+   __asm__ volatile("" ::: "memory");
+   thread_done = 1;
+   sc1(SYS_exit, 0);
+@@ -177,6 +219,12 @@ static void run(void) {
+   // (1) With no filter installed the emulated seccomp mode is 0 (SECCOMP_MODE_DISABLED), like an untraced filterless process.
+   check(status_value("Seccomp:", v, sizeof(v)) == 0, "/proc/self/status is readable and has a Seccomp: line");
+   check(parse_dec(v) == 0, "Seccomp: is 0 before any filter is installed");
++  // Seccomp_filters: exists on kernels since 5.9; where it does, it counts the filters attached to the task.
++  const int have_filters_line = status_has("Seccomp_filters:");
++  if (have_filters_line) {
++    status_value("Seccomp_filters:", v, sizeof(v));
++    check(parse_dec(v) == 0, "Seccomp_filters: is 0 before any filter is installed");
++  }
+ 
+   // (2) The untraced process reports TracerPid: 0, exactly like an untraced process on a real kernel.
+   check(status_value("TracerPid:", v, sizeof(v)) == 0, "TracerPid: is present");
+@@ -194,6 +242,14 @@ static void run(void) {
+   } else {
+     check(status_value("Seccomp:", v, sizeof(v)) == 0, "Seccomp: is readable after installing a filter");
+     check(parse_dec(v) == 2, "Seccomp: is 2 (SECCOMP_MODE_FILTER) after the guest installs a filter");
++    check(status_value("NoNewPrivs:", v, sizeof(v)) == 0 && parse_dec(v) == 1, "NoNewPrivs: is 1 after PR_SET_NO_NEW_PRIVS");
++    if (have_filters_line) {
++      status_value("Seccomp_filters:", v, sizeof(v));
++      check(parse_dec(v) == 1, "Seccomp_filters: is 1 after one filter");
++      check(install_filter() == 0, "a second filter can be installed");
++      status_value("Seccomp_filters:", v, sizeof(v));
++      check(parse_dec(v) == 2, "Seccomp_filters: is 2 after a second filter");
++    }
+ 
+     // (5) A clone'd thread must report the same emulated mode as the main thread - the creator reads the calling
+     // thread's state, so the registration of a spawned thread has to be right too.
+@@ -202,6 +258,36 @@ static void run(void) {
+     }
+     if (thread_seccomp != 2) { out("  (the thread read Seccomp: "); outdec(thread_seccomp); out(")\n"); }
+     check(thread_seccomp == 2, "a clone'd thread also reports Seccomp: 2 after the filter is installed");
++    check(thread_task_seccomp == 2, "the thread's own /proc/<pid>/task/<tid>/status reports Seccomp: 2");
++    check(thread_task_pid == thread_tid, "the thread's own /proc/<pid>/task/<tid>/status has Pid: <tid> (the host file of that thread)");
++    check(thread_self_seccomp == 2, "the thread's /proc/thread-self/status reports Seccomp: 2");
++
++    // (6) The process's own status file by number, and the main thread's task file, read the same as /proc/self/status.
++    char path[64];
++    const i64 pid = sc1(SYS_getpid, 0);
++    status_path(path, pid, 0);
++    check(compare_with_self(path, "own pid") == 0, "/proc/<own pid>/status matches /proc/self/status (Seccomp, Seccomp_filters, TracerPid, NoNewPrivs)");
++    status_path(path, pid, pid);
++    check(compare_with_self(path, "main thread") == 0, "/proc/<pid>/task/<pid>/status matches /proc/self/status");
++    check(compare_with_self("/proc/thread-self/status", "thread-self") == 0, "/proc/thread-self/status matches /proc/self/status");
++
++    // (7) A forked child (no exec) inherits the filter. Its own status file, by "self" and by its new pid, reports it.
++    i64 child = sc6(SYS_clone, 17 /* SIGCHLD: fork */, 0, 0, 0, 0, 0);
++    if (child == 0) {
++      const i64 me = sc1(SYS_getpid, 0);
++      char cpath[64];
++      status_path(cpath, me, 0);
++      int bad = 0;
++      if (status_dec_at("/proc/self/status", "Seccomp:") != 2) ++bad;
++      if (status_dec_at(cpath, "Seccomp:") != 2) ++bad;
++      if (status_dec_at(cpath, "Pid:") != me) ++bad;
++      bad += compare_with_self(cpath, "forked child");
++      sc1(SYS_exit_group, bad);
++    }
++    int wstatus = -1;
++    const i64 w = child > 0 ? sc4(SYS_wait4, child, (i64)&wstatus, 0, 0) : child;
++    check(w == child && child > 0 && (wstatus & 0x7f) == 0 && ((wstatus >> 8) & 0xff) == 0,
++          "a forked child reads Seccomp: 2 from /proc/self/status and /proc/<its pid>/status, the two identical");
+   }
+ 
+   out(failures ? "RESULT: FAIL\n" : skipped ? "RESULT: SKIP\n" : "RESULT: PASS\n");
+-- 
+2.43.0
+

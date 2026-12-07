@@ -1,0 +1,660 @@
+From 7d92611b59048ee4bd98a5fd859711ddbf50fa22 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Mon, 23 Nov 2026 11:25:54 +0530
+Subject: [PATCH 04/14] FileManagement: create and modify paths in directories
+ that exist only in the RootFS
+
+On a host without /tmp, /run or /var/tmp (Android) creating calls there
+failed with ENOENT; they now use the RootFS path when only the RootFS has
+the directory. x86-64 and i386 guests (socketcall included); getcwd reports
+the guest path.
+
+From c69966d66 and 789fc8ef6.
+---
+ .../LinuxSyscalls/FileManagement.cpp          |  78 ++++++
+ .../LinuxSyscalls/FileManagement.h            |   8 +
+ .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp | 224 ++++++++++++++++++
+ .../LinuxEmulation/LinuxSyscalls/Syscalls.h   |   3 +
+ .../LinuxSyscalls/x32/Socket.cpp              |  16 +-
+ eac-tests/README.md                           |   1 +
+ eac-tests/rootfs-tmp/build.sh                 |  16 ++
+ eac-tests/rootfs-tmp/rootfs_tmp_test.c        | 165 +++++++++++++
+ eac-tests/run-all.sh                          |   1 +
+ 9 files changed, 506 insertions(+), 6 deletions(-)
+ create mode 100755 eac-tests/rootfs-tmp/build.sh
+ create mode 100644 eac-tests/rootfs-tmp/rootfs_tmp_test.c
+
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
+index 9a9e6a5c7..2f2dd810a 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
+@@ -1314,6 +1314,84 @@ uint64_t FileManager::RemovexattrAt(int dfd, const char* pathname, uint32_t at_f
+   return syscall(SYSCALL_DEF(removexattrat), dfd, SelfPath, at_flags, name);
+ }
+ 
++bool FileManager::RedirectRootFSOnly(const char* GuestPath, bool TargetIsDir, char* Out, size_t OutSize) const {
++  if (RootFSFD == AT_FDCWD || !GuestPath || GuestPath[0] != '/' || GuestPath[1] == 0) {
++    return false;
++  }
++  const auto& RootFSPath = LDPath();
++  size_t RootFSLen = RootFSPath.length();
++  while (RootFSLen > 1 && RootFSPath[RootFSLen - 1] == '/') {
++    --RootFSLen;
++  }
++  const size_t Len = strnlen(GuestPath, PATH_MAX);
++  if (Len >= PATH_MAX || (Len >= RootFSLen && !memcmp(GuestPath, RootFSPath.c_str(), RootFSLen) &&
++                          (GuestPath[RootFSLen] == '/' || GuestPath[RootFSLen] == 0))) {
++    return false; // Too long, or already a RootFS path.
++  }
++
++  // The directory that must exist: the parent, or the path itself for calls that take a directory.
++  char Dir[PATH_MAX];
++  memcpy(Dir, GuestPath, Len + 1);
++  size_t DirLen = Len;
++  while (DirLen > 1 && Dir[DirLen - 1] == '/') {
++    Dir[--DirLen] = 0;
++  }
++  if (!TargetIsDir) {
++    while (DirLen > 0 && Dir[DirLen - 1] != '/') {
++      --DirLen;
++    }
++    while (DirLen > 1 && Dir[DirLen - 1] == '/') {
++      --DirLen;
++    }
++    Dir[DirLen] = 0;
++  }
++  if (DirLen <= 1) {
++    return false; // The root directory exists on the host.
++  }
++
++  struct stat Buffer {};
++  if (::stat(Dir, &Buffer) == 0 || (errno != ENOENT && errno != ENOTDIR)) {
++    return false; // The host has it (or fails for another reason): unchanged behavior.
++  }
++  if (fstatat(RootFSFD, Dir + 1, &Buffer, 0) != 0 || !S_ISDIR(Buffer.st_mode)) {
++    return false;
++  }
++  if (RootFSLen + Len + 1 > OutSize) {
++    return false;
++  }
++  memcpy(Out, RootFSPath.c_str(), RootFSLen);
++  memcpy(Out + RootFSLen, GuestPath, Len + 1);
++  return true;
++}
++
++size_t FileManager::UnredirectRootFSOnly(char* Path, size_t Len) const {
++  if (RootFSFD == AT_FDCWD) {
++    return Len;
++  }
++  const auto& RootFSPath = LDPath();
++  size_t RootFSLen = RootFSPath.length();
++  while (RootFSLen > 1 && RootFSPath[RootFSLen - 1] == '/') {
++    --RootFSLen;
++  }
++  if (Len <= RootFSLen + 1 || memcmp(Path, RootFSPath.c_str(), RootFSLen) || Path[RootFSLen] != '/') {
++    return Len;
++  }
++  // Only paths the redirect could have produced: the guest path's directory is missing on the host.
++  char Guest[PATH_MAX];
++  const size_t GuestLen = Len - RootFSLen;
++  if (GuestLen >= sizeof(Guest)) {
++    return Len;
++  }
++  memcpy(Guest, Path + RootFSLen, GuestLen);
++  Guest[GuestLen] = 0;
++  char Check[PATH_MAX];
++  if (!RedirectRootFSOnly(Guest, true, Check, sizeof(Check))) {
++    return Len;
++  }
++  memmove(Path, Guest, GuestLen + 1);
++  return GuestLen;
++}
++
+ void FileManager::UpdatePID(uint32_t PID) {
+   CurrentPID = PID;
+ 
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.h
+index b11f096f7..4367d7b2e 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.h
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.h
+@@ -94,6 +94,14 @@ public:
+   uint64_t Statfs(const char* path, void* buf);
+ 
+   void UpdatePID(uint32_t PID);
++
++  // Paths whose directory exists only in the RootFS (a host without /tmp, /run or /var/tmp, as on Android).
++  // RedirectRootFSOnly: for an absolute guest path whose parent directory (or the path itself when TargetIsDir) is
++  // missing on the host but is a directory in the RootFS, writes the RootFS path to Out and returns true. The host
++  // call would fail with ENOENT otherwise, so a host that has the directory sees no change.
++  bool RedirectRootFSOnly(const char* GuestPath, bool TargetIsDir, char* Out, size_t OutSize) const;
++  // The inverse for a host path that a redirected call produced (getcwd). Returns the new length, or Len unchanged.
++  size_t UnredirectRootFSOnly(char* Path, size_t Len) const;
+   // Helper to detect FEX-internal files from their inode and parent directory FD.
+   // This is useful to deal with Chromium/CEF, which closes any FDs reported in /proc/self/fd/.
+   bool IsProtectedFile(int ParentDirFD, uint64_t inode) const;
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+index 13edfc026..cb4935490 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+@@ -46,6 +46,8 @@ $end_info$
+ #include <FEXHeaderUtils/Syscalls.h>
+ 
+ #include <algorithm>
++#include <sys/socket.h>
++#include <sys/un.h>
+ #include <alloca.h>
+ #include <charconv>
+ #include <functional>
+@@ -858,6 +860,211 @@ uint32_t SyscallHandler::CalculateGuestKernelVersion() {
+   return std::max(LinuxVersion::KernelVersion(5, 15), std::min(LinuxVersion::KernelVersion(6, 11), GetHostKernelVersion()));
+ }
+ 
++namespace {
++// Creating and modifying path syscalls for directories that exist only in the RootFS (see
++// FileManager::RedirectRootFSOnly). The pointer arguments are replaced in the handler's copy of the arguments only.
++struct RootFSOnlyBounce {
++  char Guest[PATH_MAX];
++  char Path[2][PATH_MAX];
++  struct sockaddr_un Addr;
++};
++
++bool CopyGuestPath(char* Out, uint64_t GuestPtr) {
++  if (!GuestPtr) {
++    return false;
++  }
++  for (size_t i = 0; i < PATH_MAX; ++i) {
++    if (FaultSafeUserMemAccess::CopyFromUser(&Out[i], reinterpret_cast<const char*>(GuestPtr) + i, 1) != 0) {
++      return false;
++    }
++    if (Out[i] == 0) {
++      return true;
++    }
++  }
++  return false;
++}
++
++void RedirectPathArg(FEX::HLE::FileManager& FM, RootFSOnlyBounce& B, uint64_t* A, int Index, int Slot, bool TargetIsDir) {
++  if (CopyGuestPath(B.Guest, A[Index]) && FM.RedirectRootFSOnly(B.Guest, TargetIsDir, B.Path[Slot], PATH_MAX)) {
++    A[Index] = reinterpret_cast<uint64_t>(B.Path[Slot]);
++  }
++}
++
++// Writes the RootFS form of a unix socket address whose directory exists only in the RootFS to Out.
++bool RedirectSockaddr(FEX::HLE::FileManager& FM, RootFSOnlyBounce& B, uint64_t GuestAddr, uint64_t Len, uint64_t* OutLen) {
++  if (!GuestAddr || Len <= offsetof(sockaddr_un, sun_path) + 1 || Len > sizeof(sockaddr_un)) {
++    return false;
++  }
++  sockaddr_un In {};
++  if (FaultSafeUserMemAccess::CopyFromUser(&In, reinterpret_cast<const void*>(GuestAddr), Len) != 0 || In.sun_family != AF_UNIX ||
++      In.sun_path[0] != '/') {
++    return false;
++  }
++  const size_t PathBytes = Len - offsetof(sockaddr_un, sun_path);
++  memcpy(B.Guest, In.sun_path, PathBytes);
++  B.Guest[PathBytes] = 0;
++  if (!FM.RedirectRootFSOnly(B.Guest, false, B.Path[0], PATH_MAX)) {
++    return false;
++  }
++  const size_t NewLen = strlen(B.Path[0]);
++  if (NewLen >= sizeof(B.Addr.sun_path)) {
++    return false; // Does not fit: the host call fails as before.
++  }
++  B.Addr = {};
++  B.Addr.sun_family = AF_UNIX;
++  memcpy(B.Addr.sun_path, B.Path[0], NewLen + 1);
++  *OutLen = offsetof(sockaddr_un, sun_path) + NewLen + 1;
++  return true;
++}
++
++void RedirectUnixAddr(FEX::HLE::FileManager& FM, RootFSOnlyBounce& B, uint64_t* A, int AddrIndex, int LenIndex) {
++  uint64_t NewLen {};
++  if (RedirectSockaddr(FM, B, A[AddrIndex], A[LenIndex], &NewLen)) {
++    A[AddrIndex] = reinterpret_cast<uint64_t>(&B.Addr);
++    A[LenIndex] = NewLen;
++  }
++}
++
++bool IsAbsoluteGuestPath(uint64_t GuestPtr) {
++  char C {};
++  return GuestPtr && FaultSafeUserMemAccess::CopyFromUser(&C, reinterpret_cast<const char*>(GuestPtr), 1) == 0 && C == '/';
++}
++
++// The guest's O_TMPFILE (x86 value, which differs from the AArch64 host's).
++constexpr uint64_t X86_O_TMPFILE = 020200000;
++
++// The x86-64 number of an i386 syscall whose path arguments sit in the same positions, or ~0.
++uint64_t X86_64NumberForPathSyscall(uint64_t Num) {
++  switch (Num) {
++  case 5: return 2;     // open
++  case 8: return 85;    // creat
++  case 9: return 86;    // link
++  case 10: return 87;   // unlink
++  case 12: return 80;   // chdir
++  case 14: return 133;  // mknod
++  case 15: return 90;   // chmod
++  case 16: return 94;   // lchown
++  case 30: return 132;  // utime
++  case 38: return 82;   // rename
++  case 39: return 83;   // mkdir
++  case 40: return 84;   // rmdir
++  case 83: return 88;   // symlink
++  case 92: return 76;   // truncate
++  case 182: return 92;  // chown
++  case 183: return 79;  // getcwd
++  case 193: return 76;  // truncate64
++  case 198: return 94;  // lchown32
++  case 212: return 92;  // chown32
++  case 271: return 235; // utimes
++  case 292: return 254; // inotify_add_watch
++  case 295: return 257; // openat
++  case 296: return 258; // mkdirat
++  case 297: return 259; // mknodat
++  case 298: return 260; // fchownat
++  case 299: return 261; // futimesat
++  case 301: return 263; // unlinkat
++  case 302: return 264; // renameat
++  case 303: return 265; // linkat
++  case 304: return 266; // symlinkat
++  case 306: return 268; // fchmodat
++  case 320: return 280; // utimensat
++  case 353: return 316; // renameat2
++  case 361: return 49;  // bind
++  case 362: return 42;  // connect
++  case 369: return 44;  // sendto
++  case 412: return 280; // utimensat_time64
++  case 437: return 437; // openat2
++  case 452: return 452; // fchmodat2
++  default: return ~0ULL;
++  }
++}
++
++void RedirectRootFSOnlyArgs(FEX::HLE::FileManager& FM, uint64_t Num, uint64_t* A) {
++  static thread_local RootFSOnlyBounce B;
++  switch (Num) {
++  case 2: RedirectPathArg(FM, B, A, 1, 0, (A[2] & X86_O_TMPFILE) == X86_O_TMPFILE); break;
++  case 85:
++  case 83:
++  case 84:
++  case 87:
++  case 133:
++  case 76:
++  case 90:
++  case 92:
++  case 94:
++  case 132:
++  case 235: RedirectPathArg(FM, B, A, 1, 0, false); break;
++  case 80: RedirectPathArg(FM, B, A, 1, 0, true); break; // chdir
++  case 254: RedirectPathArg(FM, B, A, 2, 0, false); break; // inotify_add_watch
++  case 82:  // rename
++  case 86:  // link
++    RedirectPathArg(FM, B, A, 1, 0, false);
++    RedirectPathArg(FM, B, A, 2, 1, false);
++    break;
++  case 88: RedirectPathArg(FM, B, A, 2, 0, false); break; // symlink: only the link path
++  case 257: // openat
++  case 437: // openat2
++    if (IsAbsoluteGuestPath(A[2])) {
++      bool IsDir = false;
++      if (Num == 257) {
++        IsDir = (A[3] & X86_O_TMPFILE) == X86_O_TMPFILE;
++      } else {
++        uint64_t Flags {};
++        if (A[3] && FaultSafeUserMemAccess::CopyFromUser(&Flags, reinterpret_cast<const void*>(A[3]), sizeof(Flags)) == 0) {
++          IsDir = (Flags & X86_O_TMPFILE) == X86_O_TMPFILE;
++        }
++      }
++      RedirectPathArg(FM, B, A, 2, 0, IsDir);
++    }
++    break;
++  case 258: // mkdirat
++  case 259: // mknodat
++  case 263: // unlinkat
++  case 260: // fchownat
++  case 261: // futimesat
++  case 268: // fchmodat
++  case 280: // utimensat
++  case 452: // fchmodat2
++    if (IsAbsoluteGuestPath(A[2])) {
++      RedirectPathArg(FM, B, A, 2, 0, false);
++    }
++    break;
++  case 264: // renameat
++  case 265: // linkat
++  case 316: // renameat2
++    if (IsAbsoluteGuestPath(A[2])) {
++      RedirectPathArg(FM, B, A, 2, 0, false);
++    }
++    if (IsAbsoluteGuestPath(A[4])) {
++      RedirectPathArg(FM, B, A, 4, 1, false);
++    }
++    break;
++  case 266: // symlinkat: only the link path
++    if (IsAbsoluteGuestPath(A[3])) {
++      RedirectPathArg(FM, B, A, 3, 0, false);
++    }
++    break;
++  case 42: // connect
++  case 49: // bind
++    RedirectUnixAddr(FM, B, A, 2, 3);
++    break;
++  case 44: // sendto
++    RedirectUnixAddr(FM, B, A, 5, 6);
++    break;
++  default: break;
++  }
++}
++} // namespace
++
++bool RedirectRootFSOnlySockaddr(uint64_t GuestAddr, uint64_t Len, const void** HostAddr, uint64_t* HostLen) {
++  static thread_local RootFSOnlyBounce B;
++  if (!FEX::HLE::_SyscallHandler || !RedirectSockaddr(FEX::HLE::_SyscallHandler->FM, B, GuestAddr, Len, HostLen)) {
++    return false;
++  }
++  *HostAddr = &B.Addr;
++  return true;
++}
++
+ template<bool Is64Bit>
+ void SyscallHandler::HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame, uint64_t JITPC) {
+   auto SetResult = [](FEXCore::Core::CpuStateFrame* Frame, uint64_t Result) {
+@@ -933,6 +1140,11 @@ void SyscallHandler::HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame, uint
+     Bounce = &ThreadBounce;
+     Skip = HighVA::TranslateSyscallArgs(Frame->Thread, SyscallNum, Def.NumArgs, A, *Bounce, Result);
+   }
++  // The same redirect for i386 guests, through the x86-64 number of the call.
++  const uint64_t PathNum = Is64Bit ? SyscallNum : X86_64NumberForPathSyscall(SyscallNum);
++  if (!Skip && PathNum != ~0ULL) {
++    RedirectRootFSOnlyArgs(FM, PathNum, A);
++  }
+   if (!Skip) {
+     switch (Def.NumArgs) {
+     case 0: Result = std::invoke(Def.Ptr0, Frame); break;
+@@ -954,6 +1166,18 @@ void SyscallHandler::HandleSyscallImpl(FEXCore::Core::CpuStateFrame* Frame, uint
+   Strace(Frame, Result);
+ #endif
+ 
++  if (PathNum == 79 && static_cast<int64_t>(Result) > 1 && A[1]) {
++    // getcwd after a chdir into a RootFS-only directory: report the guest path.
++    char Cwd[PATH_MAX];
++    const size_t Len = std::min<uint64_t>(Result, sizeof(Cwd));
++    if (FaultSafeUserMemAccess::CopyFromUser(Cwd, reinterpret_cast<const void*>(A[1]), Len) == 0 && Cwd[Len - 1] == 0) {
++      const size_t NewLen = FM.UnredirectRootFSOnly(Cwd, Len - 1);
++      if (NewLen != Len - 1 && FaultSafeUserMemAccess::CopyToUser(reinterpret_cast<void*>(A[1]), Cwd, NewLen + 1) == 0) {
++        Result = NewLen + 1;
++      }
++    }
++  }
++
+   if constexpr (Is64Bit) {
+     PtraceEmu::ApplyPendingFlush(Frame);
+     // clone/fork/vfork/clone3 returned 0: this is the child. A forked child is not traced.
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h
+index 65192da49..ef781690c 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h
+@@ -434,6 +434,9 @@ private:
+ 
+ extern FEX::HLE::SyscallHandler* _SyscallHandler;
+ 
++// For a unix socket address whose directory exists only in the RootFS, points HostAddr and HostLen at its RootFS form.
++bool RedirectRootFSOnlySockaddr(uint64_t GuestAddr, uint64_t Len, const void** HostAddr, uint64_t* HostLen);
++
+ #ifdef DEBUG_STRACE
+ //////
+ /// Templates to map parameters to format string for syscalls
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/x32/Socket.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/x32/Socket.cpp
+index f72673e56..2fab99d88 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/x32/Socket.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/x32/Socket.cpp
+@@ -658,12 +658,13 @@ void RegisterSocket(FEX::HLE::SyscallHandler* Handler) {
+       Result = ::socket(Arguments[0], Arguments[1], Arguments[2]);
+       break;
+     }
+-    case OP_BIND: {
+-      Result = ::bind(Arguments[0], reinterpret_cast<const struct sockaddr*>(Arguments[1]), Arguments[2]);
+-      break;
+-    }
++    case OP_BIND:
+     case OP_CONNECT: {
+-      Result = ::connect(Arguments[0], reinterpret_cast<const struct sockaddr*>(Arguments[1]), Arguments[2]);
++      const void* Addr = reinterpret_cast<const void*>(Arguments[1]);
++      uint64_t Len = Arguments[2];
++      FEX::HLE::RedirectRootFSOnlySockaddr(Arguments[1], Arguments[2], &Addr, &Len);
++      Result = call == OP_BIND ? ::bind(Arguments[0], reinterpret_cast<const struct sockaddr*>(Addr), Len) :
++                                 ::connect(Arguments[0], reinterpret_cast<const struct sockaddr*>(Addr), Len);
+       break;
+     }
+     case OP_LISTEN: {
+@@ -695,8 +696,11 @@ void RegisterSocket(FEX::HLE::SyscallHandler* Handler) {
+       break;
+     }
+     case OP_SENDTO: {
++      const void* Addr = reinterpret_cast<const void*>(Arguments[4]);
++      uint64_t Len = Arguments[5];
++      FEX::HLE::RedirectRootFSOnlySockaddr(Arguments[4], Arguments[5], &Addr, &Len);
+       Result = ::sendto(Arguments[0], reinterpret_cast<const void*>(Arguments[1]), Arguments[2], Arguments[3],
+-                        reinterpret_cast<struct sockaddr*>(Arguments[4]), reinterpret_cast<socklen_t>(Arguments[5]));
++                        reinterpret_cast<const struct sockaddr*>(Addr), static_cast<socklen_t>(Len));
+       break;
+     }
+     case OP_RECVFROM: {
+diff --git a/eac-tests/README.md b/eac-tests/README.md
+index 15e3e5128..92cd8201e 100644
+--- a/eac-tests/README.md
++++ b/eac-tests/README.md
+@@ -66,6 +66,7 @@ eac-tests/<name>/build.sh native [output]    # where supported: built with the h
+ | `insn-straddle` | An instruction fetch fault at a page boundary: an instruction that starts on an executable page and ends on a PROT_NONE or PROT_READ page faults at the boundary with RIP at the instruction; a jump into the page faults at its target. | #30 |
+ | `decode-race` | A page that code only branches to is switched between PROT_NONE and executable while another thread calls that code: no thread faults and the process never stalls (FEX's decoder reads ahead into such a page; a fault there used to reach the program and leave the code-invalidation lock held). | #34 |
+ | `proc-maps` | `/proc/self/maps` lists only x86-64 process mappings: everything below `TASK_SIZE_MAX` except `[vsyscall]`, every file-backed ELF mapping x86-64. | 0033 |
++| `rootfs-tmp` | Creating and modifying calls in `/tmp` when only the RootFS has `/tmp` (Android): mkdir, open with `O_CREAT`, openat with an absolute path, rename, link, symlink/readlink, bind/connect/accept of a unix socket path, mknod of a FIFO, `O_TMPFILE`, chdir + getcwd + a relative open, unlink/unlinkat/rmdir. | RootFS-only directories |
+ | `smc-remote-write` | A code page the guest made RWX (and executed from again) can be written by another process with `process_vm_writev` (Wine's `NtWriteVirtualMemory`), and the new code runs. | 0035 |
+ | `smc-same-page` | Code that rewrites instructions on its own page (ahead of and behind the writer, in and outside the executing block, 1 to 16 bytes, with and without a jump or CPUID in between, across a page boundary, with the stack on the page) runs the new code every time and never hangs; then the same while a second thread keeps translating code from that page. Run also with `FEX_SMCHOTPAGEFAULTS=0`. | 0037 |
+ | `smc-restart-state` | A store to data on the page of the code that writes it (0x600 bytes away, outside the executing block) gives the instruction's result exactly once, with the flags and registers from before it: `adc`/`sbb`/`rcl`/`rcr` (CF in), `xadd`, `pop` to memory (RSP), `stos`/`movs` (RSI/RDI), `fstp` (x87 TOP), `cmpxchg`, `add` as the control. Run also with `FEX_SMCHOTPAGEFAULTS=0`. | #35 fix |
+diff --git a/eac-tests/rootfs-tmp/build.sh b/eac-tests/rootfs-tmp/build.sh
+new file mode 100755
+index 000000000..09b8c5760
+--- /dev/null
++++ b/eac-tests/rootfs-tmp/build.sh
+@@ -0,0 +1,16 @@
++#!/bin/sh
++# Builds the freestanding static test binary.
++#   ./build.sh [clang] [output]     x86-64 binary (any host with clang and its x86-64 target): run it under FEX, and
++#                                   unchanged on a real x86-64 Linux for the reference
++set -e
++CC=${1:-clang}; OUT=${2:-rootfs_tmp_test}
++HERE=$(cd "$(dirname "$0")" && pwd)
++CFLAGS="--target=x86_64-linux-gnu -O1 -g0 -ffreestanding -fno-stack-protector -fno-builtin -fno-pic -fno-pie -fno-asynchronous-unwind-tables -Wall"
++$CC $CFLAGS -c -o "$OUT.o" "$HERE/rootfs_tmp_test.c"
++if $CC --target=x86_64-linux-gnu -nostdlib -static -fuse-ld=lld -Wl,-e,_start -Wl,-z,norelro -Wl,--build-id=none -o "$OUT" "$OUT.o" 2>/dev/null; then
++  :
++else
++  python3 "$HERE/../tools/static-link.py" "$OUT.o" "$OUT"
++fi
++rm -f "$OUT.o"
++echo "built $OUT"
+diff --git a/eac-tests/rootfs-tmp/rootfs_tmp_test.c b/eac-tests/rootfs-tmp/rootfs_tmp_test.c
+new file mode 100644
+index 000000000..9bf5dced0
+--- /dev/null
++++ b/eac-tests/rootfs-tmp/rootfs_tmp_test.c
+@@ -0,0 +1,165 @@
++// SPDX-License-Identifier: MIT
++//
++// Regression test: files, directories and unix sockets can be created in /tmp when /tmp exists only in the RootFS.
++//
++// Android has no /tmp (nor /run, /var/tmp). FEX resolves reads through the RootFS first, but sent every creating or
++// modifying call (open with O_CREAT or for writing, mkdir, mknod, rename, link, symlink, unlink, rmdir, bind/connect of
++// a unix socket path, chdir) to the host, where the directory is missing, so they failed with ENOENT. On Linux they
++// succeed. Examples that need it: Xvfb's /tmp/.X1-lock and /tmp/.X11-unix/X1, Wine's /tmp/.wine-<uid>/server-*,
++// Easy Anti-Cheat's /tmp/eac_wine_pid_<pid>.
++//
++// Checks, in a fresh directory /tmp/fexrt.<pid>:
++//   1. mkdir; stat says directory;
++//   2. open(O_CREAT|O_WRONLY), write "hello", close; stat size 5; open read-only reads "hello"; openat(AT_FDCWD) with
++//      O_CREAT|O_EXCL on an absolute path;
++//   3. rename a -> b: b exists, a is gone; link b -> h, symlink "b" -> l, readlink l gives "b";
++//   4. a unix stream socket: bind /tmp/fexrt.<pid>/s, listen, a second socket connects, accept works, stat says socket;
++//   5. mknod a FIFO, stat says FIFO;
++//   6. O_TMPFILE in the directory (EOPNOTSUPP/EISDIR accepted and reported: not every filesystem has it);
++//   7. chdir into the directory: getcwd gives "/tmp/fexrt.<pid>", a relative open of "b" works; chdir back to "/";
++//   8. unlink/unlinkat of every entry, rmdir; stat then gives ENOENT.
++//
++// Expected: PASS natively on x86-64 Linux and under FEX with a RootFS that has /tmp, on a host with or without /tmp.
++// Build: eac-tests/rootfs-tmp/build.sh [clang]
++// Run:   ./rootfs_tmp_test   (exit status = number of failed checks)
++
++typedef unsigned long u64;
++typedef long i64;
++
++static inline i64 sc6(i64 nr, i64 a, i64 b, i64 c, i64 d, i64 e, i64 f) {
++  i64 ret;
++  register i64 r10 __asm__("r10") = d;
++  register i64 r8 __asm__("r8") = e;
++  register i64 r9 __asm__("r9") = f;
++  __asm__ volatile("syscall" : "=a"(ret) : "a"(nr), "D"(a), "S"(b), "d"(c), "r"(r10), "r"(r8), "r"(r9) : "rcx", "r11", "memory");
++  return ret;
++}
++#define sc1(n, a) sc6(n, (i64)(a), 0, 0, 0, 0, 0)
++#define sc2(n, a, b) sc6(n, (i64)(a), (i64)(b), 0, 0, 0, 0)
++#define sc3(n, a, b, c) sc6(n, (i64)(a), (i64)(b), (i64)(c), 0, 0, 0)
++#define sc4(n, a, b, c, d) sc6(n, (i64)(a), (i64)(b), (i64)(c), (i64)(d), 0, 0)
++enum {
++  SYS_read = 0, SYS_write = 1, SYS_open = 2, SYS_close = 3, SYS_stat = 4, SYS_socket = 41, SYS_connect = 42,
++  SYS_accept = 43, SYS_bind = 49, SYS_listen = 50, SYS_getpid = 39, SYS_exit_group = 231, SYS_getcwd = 79,
++  SYS_chdir = 80, SYS_rename = 82, SYS_mkdir = 83, SYS_rmdir = 84, SYS_link = 86, SYS_unlink = 87, SYS_symlink = 88,
++  SYS_readlink = 89, SYS_mknod = 133, SYS_openat = 257, SYS_unlinkat = 263,
++};
++enum { O_RDONLY = 0, O_WRONLY = 1, O_RDWR = 2, O_CREAT = 0100, O_EXCL = 0200, O_DIRECTORY = 0200000, O_TMPFILE = 020000000 | O_DIRECTORY };
++enum { AT_FDCWD = -100, AF_UNIX = 1, SOCK_STREAM = 1, ENOENT = 2, EISDIR = 21, EOPNOTSUPP = 95 };
++enum { S_IFMT = 0170000, S_IFDIR = 0040000, S_IFREG = 0100000, S_IFIFO = 0010000, S_IFSOCK = 0140000 };
++
++struct kstat { // x86-64 struct stat
++  u64 dev, ino, nlink;
++  unsigned mode, uid, gid, pad0;
++  u64 rdev;
++  i64 size, blksize, blocks;
++  u64 times[6];
++  i64 unused[3];
++};
++struct sockaddr_un { unsigned short family; char path[108]; };
++
++void* memcpy(void* d, const void* s, u64 n) { char* a = d; const char* b = s; while (n--) *a++ = *b++; return d; }
++void* memset(void* d, int c, u64 n) { char* a = d; while (n--) *a++ = (char)c; return d; }
++
++static u64 slen(const char* s) { u64 n = 0; while (s[n]) n++; return n; }
++static void out(const char* s) { sc3(SYS_write, 1, s, slen(s)); }
++static void dec(char* b, i64 v) {
++  char t[24]; int i = 23; t[i] = 0; int neg = v < 0; u64 u = neg ? -v : v;
++  do { t[--i] = '0' + u % 10; u /= 10; } while (u);
++  if (neg) t[--i] = '-';
++  for (char* q = t + i; (*b++ = *q++);) {}
++}
++static void out_dec(i64 v) { char b[24]; dec(b, v); out(b); }
++static void cat(char* d, const char* s) { while (*d) d++; while ((*d++ = *s++)) {} }
++static int streq(const char* a, const char* b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
++
++static int failures;
++static void check(int ok, const char* what, i64 got) {
++  out(ok ? "PASS: " : "FAIL: "); out(what);
++  if (!ok) { out(" (got "); out_dec(got); out(")"); failures++; }
++  out("\n");
++}
++
++static char dir[64];
++static void path(char* b, const char* name) { b[0] = 0; cat(b, dir); cat(b, "/"); cat(b, name); }
++static unsigned stat_mode(const char* p, i64* r) { struct kstat st; memset(&st, 0, sizeof(st)); *r = sc2(SYS_stat, p, &st); return *r ? 0 : st.mode & S_IFMT; }
++
++__attribute__((used)) void entry_c(void) {
++  char pid[24]; dec(pid, sc1(SYS_getpid, 0));
++  dir[0] = 0; cat(dir, "/tmp/fexrt."); cat(dir, pid);
++  char a[96], b[96], h[96], l[96], s[96], f[96], e[96];
++  path(a, "a"); path(b, "b"); path(h, "h"); path(l, "l"); path(s, "s"); path(f, "f"); path(e, "e");
++  i64 r;
++
++  // 1.
++  r = sc2(SYS_mkdir, dir, 0700); check(r == 0, "mkdir /tmp/fexrt.<pid>", r);
++  check(stat_mode(dir, &r) == S_IFDIR, "stat: the new directory is a directory", r);
++
++  // 2.
++  i64 fd = sc3(SYS_open, a, O_CREAT | O_WRONLY, 0600); check(fd >= 0, "open(O_CREAT|O_WRONLY) of a new file", fd);
++  if (fd >= 0) { r = sc3(SYS_write, fd, "hello", 5); check(r == 5, "write 5 bytes", r); sc1(SYS_close, fd); }
++  struct kstat st; memset(&st, 0, sizeof(st));
++  r = sc2(SYS_stat, a, &st); check(r == 0 && (st.mode & S_IFMT) == S_IFREG && st.size == 5, "stat: regular file of 5 bytes", r ? r : st.size);
++  fd = sc2(SYS_open, a, O_RDONLY); check(fd >= 0, "open read-only", fd);
++  if (fd >= 0) { char buf[8] = {0}; r = sc3(SYS_read, fd, buf, 7); check(r == 5 && streq(buf, "hello"), "read back \"hello\"", r); sc1(SYS_close, fd); }
++  fd = sc4(SYS_openat, AT_FDCWD, e, O_CREAT | O_EXCL | O_RDWR, 0600); check(fd >= 0, "openat(AT_FDCWD, absolute, O_CREAT|O_EXCL)", fd);
++  if (fd >= 0) sc1(SYS_close, fd);
++  fd = sc4(SYS_openat, AT_FDCWD, e, O_CREAT | O_EXCL | O_RDWR, 0600); check(fd == -17, "a second O_EXCL create gives EEXIST", fd);
++
++  // 3.
++  r = sc2(SYS_rename, a, b); check(r == 0, "rename a -> b", r);
++  check(stat_mode(b, &r) == S_IFREG, "stat b after rename", r);
++  stat_mode(a, &r); check(r == -ENOENT, "stat a after rename gives ENOENT", r);
++  r = sc2(SYS_link, b, h); check(r == 0, "link b -> h", r);
++  r = sc2(SYS_symlink, "b", l); check(r == 0, "symlink \"b\" -> l", r);
++  char lb[16] = {0}; r = sc3(SYS_readlink, l, lb, 15); check(r == 1 && lb[0] == 'b', "readlink l gives \"b\"", r);
++
++  // 4.
++  struct sockaddr_un sa; memset(&sa, 0, sizeof(sa)); sa.family = AF_UNIX; memcpy(sa.path, s, slen(s) + 1);
++  u64 salen = 2 + slen(s) + 1;
++  i64 srv = sc3(SYS_socket, AF_UNIX, SOCK_STREAM, 0);
++  r = sc3(SYS_bind, srv, &sa, salen); check(r == 0, "bind a unix socket at /tmp/fexrt.<pid>/s", r);
++  r = sc2(SYS_listen, srv, 1); check(r == 0, "listen", r);
++  i64 cli = sc3(SYS_socket, AF_UNIX, SOCK_STREAM, 0);
++  r = sc3(SYS_connect, cli, &sa, salen); check(r == 0, "connect to it by path", r);
++  i64 acc = sc3(SYS_accept, srv, 0, 0); check(acc >= 0, "accept", acc);
++  if (acc >= 0) {
++    sc3(SYS_write, cli, "x", 1); char c = 0; r = sc3(SYS_read, acc, &c, 1); check(r == 1 && c == 'x', "a byte goes through", r);
++    sc1(SYS_close, acc);
++  }
++  sc1(SYS_close, cli); sc1(SYS_close, srv);
++  check(stat_mode(s, &r) == S_IFSOCK, "stat: the path is a socket", r);
++
++  // 5.
++  r = sc3(SYS_mknod, f, S_IFIFO | 0600, 0); check(r == 0, "mknod a FIFO", r);
++  check(stat_mode(f, &r) == S_IFIFO, "stat: the path is a FIFO", r);
++
++  // 6.
++  fd = sc3(SYS_open, dir, O_TMPFILE | O_RDWR, 0600);
++  if (fd == -EOPNOTSUPP || fd == -EISDIR) { out("INFO: O_TMPFILE not supported by this filesystem: "); out_dec(fd); out("\n"); }
++  else { check(fd >= 0, "open(O_TMPFILE) in the directory", fd); if (fd >= 0) sc1(SYS_close, fd); }
++
++  // 7.
++  r = sc1(SYS_chdir, dir); check(r == 0, "chdir into the directory", r);
++  char cwd[128] = {0}; r = sc2(SYS_getcwd, cwd, sizeof(cwd));
++  check(r == (i64)slen(dir) + 1 && streq(cwd, dir), "getcwd gives /tmp/fexrt.<pid>", r);
++  if (r > 0 && !streq(cwd, dir)) { out("    getcwd: "); out(cwd); out("\n"); }
++  fd = sc2(SYS_open, "b", O_RDONLY); check(fd >= 0, "relative open of b", fd);
++  if (fd >= 0) sc1(SYS_close, fd);
++  sc1(SYS_chdir, "/");
++
++  // 8.
++  r = sc1(SYS_unlink, b); check(r == 0, "unlink b", r);
++  r = sc1(SYS_unlink, h); check(r == 0, "unlink h", r);
++  r = sc1(SYS_unlink, l); check(r == 0, "unlink l", r);
++  r = sc1(SYS_unlink, s); check(r == 0, "unlink s", r);
++  r = sc1(SYS_unlink, f); check(r == 0, "unlink f", r);
++  r = sc3(SYS_unlinkat, AT_FDCWD, e, 0); check(r == 0, "unlinkat(AT_FDCWD, absolute) e", r);
++  r = sc1(SYS_rmdir, dir); check(r == 0, "rmdir", r);
++  stat_mode(dir, &r); check(r == -ENOENT, "stat of the removed directory gives ENOENT", r);
++
++  out(failures ? "RESULT: FAIL\n" : "RESULT: PASS\n");
++  sc1(SYS_exit_group, failures);
++}
++
++__attribute__((naked, used)) void _start(void) { __asm__ volatile("mov %rsp, %rdi\n and $-16, %rsp\n call entry_c\n"); }
+diff --git a/eac-tests/run-all.sh b/eac-tests/run-all.sh
+index d1837bb1c..5fb7ac9e6 100755
+--- a/eac-tests/run-all.sh
++++ b/eac-tests/run-all.sh
+@@ -31,6 +31,7 @@ execve-seccomp      execve_seccomp_test         PASS FEX_NEEDSSECCOMP=1
+ cpuid-fault         cpuid_fault_test            PASS -
+ proc-status         proc_status_test            PASS -
+ proc-maps           proc_maps_test              PASS -
++rootfs-tmp          rootfs_tmp_test             PASS -
+ sigtrace-unlink     sigtrace_unlink_test        PASS -
+ smc-remote-write    smc_remote_write_test       PASS -
+ smc-same-page       smc_same_page_test          PASS -
+-- 
+2.43.0
+

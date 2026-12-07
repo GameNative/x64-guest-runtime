@@ -1,0 +1,46 @@
+From 2024189f68cfba87c8ab603d8e36a6c2a32b3e67 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Tue, 24 Nov 2026 13:14:33 +0530
+Subject: [PATCH 09/14] Fix two bugs that bionic exposes
+
+realpath got a 512-byte buffer (PtraceEmu); libc++'s create_directories
+returns false for a trailing '/', so the first FEXServer in a fresh data
+directory quit.
+
+From efd20a950 and e06944f04.
+---
+ Source/Tools/FEXServer/ProcessPipe.cpp                  | 4 +++-
+ Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp | 2 +-
+ 2 files changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/Source/Tools/FEXServer/ProcessPipe.cpp b/Source/Tools/FEXServer/ProcessPipe.cpp
+index 4d909be56..f5308b0ba 100644
+--- a/Source/Tools/FEXServer/ProcessPipe.cpp
++++ b/Source/Tools/FEXServer/ProcessPipe.cpp
+@@ -128,7 +128,9 @@ bool InitializeServerPipe() {
+   std::error_code ec {};
+   if (!std::filesystem::exists(ServerFolder, ec)) {
+     // Doesn't exist, create the the folder as a user convenience
+-    if (!std::filesystem::create_directories(ServerFolder, ec)) {
++    // libc++ returns false for a path that ends in a separator even when it created it: check the error instead.
++    std::filesystem::create_directories(ServerFolder, ec);
++    if (ec) {
+       LogMan::Msg::EFmt("Couldn't create server pipe folder at: {}", ServerFolder);
+       return false;
+     }
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
+index f29430de7..42578035d 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
+@@ -329,7 +329,7 @@ namespace {
+ 
+   uintptr_t FindFexImageBase(pid_t Pid) {
+     static const std::string SelfExe = []() {
+-      char Buf[512];
++      char Buf[PATH_MAX];
+       if (FEX::ExecPrefix::Enabled()) {
+         // Started through a loader: /proc/self/exe names the loader, the FEX image is the prefix's last word.
+         return realpath(FEX::ExecPrefix::FEXBinary().c_str(), Buf) ? std::string(Buf) : std::string(FEX::ExecPrefix::FEXBinary());
+-- 
+2.43.0
+

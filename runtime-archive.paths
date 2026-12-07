@@ -1,0 +1,1767 @@
+d	0755	fex-bionic	
+f	0755	fex-bionic/FEX	
+f	0755	fex-bionic/FEXServer	
+f	0755	fex-bionic/gnparent	
+d	0755	native-vk	
+d	0755	native-vk/guest	
+f	0755	native-vk/guest/libvulkan.so.1	
+f	0755	native-vk/winevk-host.so	
+d	0755	rootfs	
+l	-	rootfs/bin	usr/bin
+d	0755	rootfs/boot	
+d	0755	rootfs/dev	
+f	0755	rootfs/dev/console	
+d	0755	rootfs/dev/pts	
+d	0755	rootfs/dev/shm	
+d	0755	rootfs/etc	
+d	0755	rootfs/etc/X11	
+f	0755	rootfs/etc/X11/Xreset	
+d	0755	rootfs/etc/X11/Xreset.d	
+f	0644	rootfs/etc/X11/Xreset.d/README	
+d	0755	rootfs/etc/X11/Xresources	
+f	0644	rootfs/etc/X11/Xresources/x11-common	
+f	0755	rootfs/etc/X11/Xsession	
+d	0755	rootfs/etc/X11/Xsession.d	
+f	0644	rootfs/etc/X11/Xsession.d/20x11-common_process-args	
+f	0644	rootfs/etc/X11/Xsession.d/30x11-common_xresources	
+f	0644	rootfs/etc/X11/Xsession.d/35x11-common_xhost-local	
+f	0644	rootfs/etc/X11/Xsession.d/40x11-common_xsessionrc	
+f	0644	rootfs/etc/X11/Xsession.d/50x11-common_determine-startup	
+f	0644	rootfs/etc/X11/Xsession.d/90x11-common_ssh-agent	
+f	0644	rootfs/etc/X11/Xsession.d/99x11-common_start	
+f	0644	rootfs/etc/X11/Xsession.options	
+d	0755	rootfs/etc/X11/app-defaults	
+f	0644	rootfs/etc/X11/app-defaults/Editres	
+f	0644	rootfs/etc/X11/app-defaults/Editres-color	
+f	0644	rootfs/etc/X11/app-defaults/Viewres	
+f	0644	rootfs/etc/X11/app-defaults/Viewres-color	
+f	0644	rootfs/etc/X11/app-defaults/XFontSel	
+f	0644	rootfs/etc/X11/app-defaults/Xfd	
+f	0644	rootfs/etc/X11/app-defaults/Xmessage	
+f	0644	rootfs/etc/X11/app-defaults/Xmessage-color	
+f	0644	rootfs/etc/X11/rgb.txt	
+d	0755	rootfs/etc/alternatives	
+f	0644	rootfs/etc/alternatives/README	
+l	-	rootfs/etc/alternatives/awk	/usr/bin/mawk
+l	-	rootfs/etc/alternatives/awk.1.gz	/usr/share/man/man1/mawk.1.gz
+l	-	rootfs/etc/alternatives/builtins.7.gz	/usr/share/man/man7/bash-builtins.7.gz
+l	-	rootfs/etc/alternatives/nawk	/usr/bin/mawk
+l	-	rootfs/etc/alternatives/nawk.1.gz	/usr/share/man/man1/mawk.1.gz
+l	-	rootfs/etc/alternatives/pager	/bin/more
+l	-	rootfs/etc/alternatives/pager.1.gz	/usr/share/man/man1/more.1.gz
+l	-	rootfs/etc/alternatives/rmt	/usr/sbin/rmt-tar
+l	-	rootfs/etc/alternatives/rmt.8.gz	/usr/share/man/man8/rmt-tar.8.gz
+l	-	rootfs/etc/alternatives/which	/usr/bin/which.debianutils
+l	-	rootfs/etc/alternatives/which.1.gz	/usr/share/man/man1/which.debianutils.1.gz
+l	-	rootfs/etc/alternatives/which.de1.gz	/usr/share/man/de/man1/which.debianutils.1.gz
+l	-	rootfs/etc/alternatives/which.es1.gz	/usr/share/man/es/man1/which.debianutils.1.gz
+l	-	rootfs/etc/alternatives/which.fr1.gz	/usr/share/man/fr/man1/which.debianutils.1.gz
+l	-	rootfs/etc/alternatives/which.it1.gz	/usr/share/man/it/man1/which.debianutils.1.gz
+l	-	rootfs/etc/alternatives/which.ja1.gz	/usr/share/man/ja/man1/which.debianutils.1.gz
+l	-	rootfs/etc/alternatives/which.pl1.gz	/usr/share/man/pl/man1/which.debianutils.1.gz
+l	-	rootfs/etc/alternatives/which.sl1.gz	/usr/share/man/sl/man1/which.debianutils.1.gz
+d	0755	rootfs/etc/apt	
+d	0755	rootfs/etc/apt/apt.conf.d	
+f	0644	rootfs/etc/apt/apt.conf.d/01autoremove	
+f	0644	rootfs/etc/apt/apt.conf.d/70debconf	
+f	0644	rootfs/etc/apt/apt.conf.d/docker-autoremove-suggests	
+f	0644	rootfs/etc/apt/apt.conf.d/docker-clean	
+f	0644	rootfs/etc/apt/apt.conf.d/docker-gzip-indexes	
+f	0644	rootfs/etc/apt/apt.conf.d/docker-no-languages	
+d	0755	rootfs/etc/apt/auth.conf.d	
+d	0755	rootfs/etc/apt/keyrings	
+d	0755	rootfs/etc/apt/preferences.d	
+d	0755	rootfs/etc/apt/sources.list.d	
+f	0644	rootfs/etc/apt/sources.list.d/debian.sources	
+d	0755	rootfs/etc/apt/trusted.gpg.d	
+f	0644	rootfs/etc/apt/trusted.gpg.d/debian-archive-bookworm-automatic.asc	
+f	0644	rootfs/etc/apt/trusted.gpg.d/debian-archive-bookworm-security-automatic.asc	
+f	0644	rootfs/etc/apt/trusted.gpg.d/debian-archive-bookworm-stable.asc	
+f	0644	rootfs/etc/apt/trusted.gpg.d/debian-archive-bullseye-automatic.asc	
+f	0644	rootfs/etc/apt/trusted.gpg.d/debian-archive-bullseye-security-automatic.asc	
+f	0644	rootfs/etc/apt/trusted.gpg.d/debian-archive-bullseye-stable.asc	
+f	0644	rootfs/etc/apt/trusted.gpg.d/debian-archive-trixie-automatic.asc	
+f	0644	rootfs/etc/apt/trusted.gpg.d/debian-archive-trixie-security-automatic.asc	
+f	0644	rootfs/etc/apt/trusted.gpg.d/debian-archive-trixie-stable.asc	
+f	0644	rootfs/etc/bash.bashrc	
+f	0644	rootfs/etc/bindresvport.blacklist	
+f	0644	rootfs/etc/ca-certificates.conf	
+d	0755	rootfs/etc/cron.daily	
+f	0755	rootfs/etc/cron.daily/apt-compat	
+f	0755	rootfs/etc/cron.daily/dpkg	
+f	0644	rootfs/etc/debconf.conf	
+f	0644	rootfs/etc/debian_version	
+d	0755	rootfs/etc/default	
+f	0644	rootfs/etc/default/nss	
+f	0644	rootfs/etc/default/useradd	
+d	0755	rootfs/etc/dpkg	
+f	0644	rootfs/etc/dpkg/dpkg.cfg	
+d	0755	rootfs/etc/dpkg/dpkg.cfg.d	
+f	0644	rootfs/etc/dpkg/dpkg.cfg.d/docker	
+f	0644	rootfs/etc/dpkg/dpkg.cfg.d/docker-apt-speedup	
+d	0755	rootfs/etc/dpkg/origins	
+f	0644	rootfs/etc/dpkg/origins/debian	
+l	-	rootfs/etc/dpkg/origins/default	debian
+f	0644	rootfs/etc/environment	
+d	0755	rootfs/etc/fonts	
+d	0755	rootfs/etc/fonts/conf.avail	
+f	0644	rootfs/etc/fonts/conf.avail/20-unhint-small-dejavu-lgc-sans-mono.conf	
+f	0644	rootfs/etc/fonts/conf.avail/20-unhint-small-dejavu-lgc-sans.conf	
+f	0644	rootfs/etc/fonts/conf.avail/20-unhint-small-dejavu-lgc-serif.conf	
+f	0644	rootfs/etc/fonts/conf.avail/20-unhint-small-dejavu-sans-mono.conf	
+f	0644	rootfs/etc/fonts/conf.avail/20-unhint-small-dejavu-sans.conf	
+f	0644	rootfs/etc/fonts/conf.avail/20-unhint-small-dejavu-serif.conf	
+f	0644	rootfs/etc/fonts/conf.avail/57-dejavu-sans-mono.conf	
+f	0644	rootfs/etc/fonts/conf.avail/57-dejavu-sans.conf	
+f	0644	rootfs/etc/fonts/conf.avail/57-dejavu-serif.conf	
+f	0644	rootfs/etc/fonts/conf.avail/58-dejavu-lgc-sans-mono.conf	
+f	0644	rootfs/etc/fonts/conf.avail/58-dejavu-lgc-sans.conf	
+f	0644	rootfs/etc/fonts/conf.avail/58-dejavu-lgc-serif.conf	
+d	0755	rootfs/etc/fonts/conf.d	
+l	-	rootfs/etc/fonts/conf.d/10-hinting-slight.conf	/usr/share/fontconfig/conf.avail/10-hinting-slight.conf
+l	-	rootfs/etc/fonts/conf.d/10-scale-bitmap-fonts.conf	/usr/share/fontconfig/conf.avail/10-scale-bitmap-fonts.conf
+l	-	rootfs/etc/fonts/conf.d/10-sub-pixel-none.conf	/usr/share/fontconfig/conf.avail/10-sub-pixel-none.conf
+l	-	rootfs/etc/fonts/conf.d/10-yes-antialias.conf	/usr/share/fontconfig/conf.avail/10-yes-antialias.conf
+l	-	rootfs/etc/fonts/conf.d/11-lcdfilter-default.conf	/usr/share/fontconfig/conf.avail/11-lcdfilter-default.conf
+l	-	rootfs/etc/fonts/conf.d/20-unhint-small-dejavu-lgc-sans-mono.conf	../conf.avail/20-unhint-small-dejavu-lgc-sans-mono.conf
+l	-	rootfs/etc/fonts/conf.d/20-unhint-small-dejavu-lgc-sans.conf	../conf.avail/20-unhint-small-dejavu-lgc-sans.conf
+l	-	rootfs/etc/fonts/conf.d/20-unhint-small-dejavu-lgc-serif.conf	../conf.avail/20-unhint-small-dejavu-lgc-serif.conf
+l	-	rootfs/etc/fonts/conf.d/20-unhint-small-dejavu-sans-mono.conf	../conf.avail/20-unhint-small-dejavu-sans-mono.conf
+l	-	rootfs/etc/fonts/conf.d/20-unhint-small-dejavu-sans.conf	../conf.avail/20-unhint-small-dejavu-sans.conf
+l	-	rootfs/etc/fonts/conf.d/20-unhint-small-dejavu-serif.conf	../conf.avail/20-unhint-small-dejavu-serif.conf
+l	-	rootfs/etc/fonts/conf.d/20-unhint-small-vera.conf	/usr/share/fontconfig/conf.avail/20-unhint-small-vera.conf
+l	-	rootfs/etc/fonts/conf.d/30-metric-aliases.conf	/usr/share/fontconfig/conf.avail/30-metric-aliases.conf
+l	-	rootfs/etc/fonts/conf.d/40-nonlatin.conf	/usr/share/fontconfig/conf.avail/40-nonlatin.conf
+l	-	rootfs/etc/fonts/conf.d/45-generic.conf	/usr/share/fontconfig/conf.avail/45-generic.conf
+l	-	rootfs/etc/fonts/conf.d/45-latin.conf	/usr/share/fontconfig/conf.avail/45-latin.conf
+l	-	rootfs/etc/fonts/conf.d/48-spacing.conf	/usr/share/fontconfig/conf.avail/48-spacing.conf
+l	-	rootfs/etc/fonts/conf.d/49-sansserif.conf	/usr/share/fontconfig/conf.avail/49-sansserif.conf
+l	-	rootfs/etc/fonts/conf.d/50-user.conf	/usr/share/fontconfig/conf.avail/50-user.conf
+l	-	rootfs/etc/fonts/conf.d/51-local.conf	/usr/share/fontconfig/conf.avail/51-local.conf
+l	-	rootfs/etc/fonts/conf.d/57-dejavu-sans-mono.conf	../conf.avail/57-dejavu-sans-mono.conf
+l	-	rootfs/etc/fonts/conf.d/57-dejavu-sans.conf	../conf.avail/57-dejavu-sans.conf
+l	-	rootfs/etc/fonts/conf.d/57-dejavu-serif.conf	../conf.avail/57-dejavu-serif.conf
+l	-	rootfs/etc/fonts/conf.d/58-dejavu-lgc-sans-mono.conf	../conf.avail/58-dejavu-lgc-sans-mono.conf
+l	-	rootfs/etc/fonts/conf.d/58-dejavu-lgc-sans.conf	../conf.avail/58-dejavu-lgc-sans.conf
+l	-	rootfs/etc/fonts/conf.d/58-dejavu-lgc-serif.conf	../conf.avail/58-dejavu-lgc-serif.conf
+l	-	rootfs/etc/fonts/conf.d/60-generic.conf	/usr/share/fontconfig/conf.avail/60-generic.conf
+l	-	rootfs/etc/fonts/conf.d/60-latin.conf	/usr/share/fontconfig/conf.avail/60-latin.conf
+l	-	rootfs/etc/fonts/conf.d/65-fonts-persian.conf	/usr/share/fontconfig/conf.avail/65-fonts-persian.conf
+l	-	rootfs/etc/fonts/conf.d/65-nonlatin.conf	/usr/share/fontconfig/conf.avail/65-nonlatin.conf
+l	-	rootfs/etc/fonts/conf.d/69-unifont.conf	/usr/share/fontconfig/conf.avail/69-unifont.conf
+l	-	rootfs/etc/fonts/conf.d/70-no-bitmaps-except-emoji.conf	/usr/share/fontconfig/conf.avail/70-no-bitmaps-except-emoji.conf
+l	-	rootfs/etc/fonts/conf.d/80-delicious.conf	/usr/share/fontconfig/conf.avail/80-delicious.conf
+l	-	rootfs/etc/fonts/conf.d/90-synthetic.conf	/usr/share/fontconfig/conf.avail/90-synthetic.conf
+f	0644	rootfs/etc/fonts/conf.d/README	
+f	0644	rootfs/etc/fonts/fonts.conf	
+f	0644	rootfs/etc/fstab	
+f	0644	rootfs/etc/gai.conf	
+f	0644	rootfs/etc/group	
+f	0644	rootfs/etc/group-	
+f	0640	rootfs/etc/gshadow	
+f	0644	rootfs/etc/host.conf	
+f	0755	rootfs/etc/hostname	
+f	0755	rootfs/etc/hosts	
+d	0755	rootfs/etc/init.d	
+f	0755	rootfs/etc/init.d/x11-common	
+f	0644	rootfs/etc/issue	
+f	0644	rootfs/etc/issue.net	
+d	0755	rootfs/etc/kernel	
+d	0755	rootfs/etc/kernel/postinst.d	
+f	0644	rootfs/etc/ld.so.cache	
+f	0644	rootfs/etc/ld.so.conf	
+d	0755	rootfs/etc/ld.so.conf.d	
+f	0644	rootfs/etc/ld.so.conf.d/i386-linux-gnu.conf	
+f	0644	rootfs/etc/ld.so.conf.d/libc.conf	
+f	0644	rootfs/etc/ld.so.conf.d/x86_64-linux-gnu.conf	
+f	0644	rootfs/etc/libaudit.conf	
+l	-	rootfs/etc/localtime	/usr/share/zoneinfo/Etc/UTC
+f	0644	rootfs/etc/login.defs	
+d	0755	rootfs/etc/logrotate.d	
+f	0644	rootfs/etc/logrotate.d/alternatives	
+f	0644	rootfs/etc/logrotate.d/apt	
+f	0644	rootfs/etc/logrotate.d/dpkg	
+f	0644	rootfs/etc/motd	
+l	-	rootfs/etc/mtab	/proc/mounts
+f	0644	rootfs/etc/nsswitch.conf	
+d	0755	rootfs/etc/opt	
+l	-	rootfs/etc/os-release	../usr/lib/os-release
+f	0644	rootfs/etc/pam.conf	
+d	0755	rootfs/etc/pam.d	
+f	0644	rootfs/etc/pam.d/chfn	
+f	0644	rootfs/etc/pam.d/chpasswd	
+f	0644	rootfs/etc/pam.d/chsh	
+f	0644	rootfs/etc/pam.d/common-account	
+f	0644	rootfs/etc/pam.d/common-auth	
+f	0644	rootfs/etc/pam.d/common-password	
+f	0644	rootfs/etc/pam.d/common-session	
+f	0644	rootfs/etc/pam.d/common-session-noninteractive	
+f	0644	rootfs/etc/pam.d/login	
+f	0644	rootfs/etc/pam.d/newusers	
+f	0644	rootfs/etc/pam.d/other	
+f	0644	rootfs/etc/pam.d/passwd	
+f	0644	rootfs/etc/pam.d/runuser	
+f	0644	rootfs/etc/pam.d/runuser-l	
+f	0644	rootfs/etc/pam.d/su	
+f	0644	rootfs/etc/pam.d/su-l	
+f	0644	rootfs/etc/passwd	
+f	0600	rootfs/etc/passwd-	
+f	0644	rootfs/etc/profile	
+d	0755	rootfs/etc/profile.d	
+d	0755	rootfs/etc/pulse	
+f	0644	rootfs/etc/pulse/client.conf	
+d	0755	rootfs/etc/rc0.d	
+d	0755	rootfs/etc/rc1.d	
+d	0755	rootfs/etc/rc2.d	
+d	0755	rootfs/etc/rc3.d	
+d	0755	rootfs/etc/rc4.d	
+d	0755	rootfs/etc/rc5.d	
+d	0755	rootfs/etc/rc6.d	
+d	0755	rootfs/etc/rcS.d	
+l	-	rootfs/etc/rmt	/usr/sbin/rmt
+d	0755	rootfs/etc/security	
+f	0644	rootfs/etc/security/access.conf	
+f	0644	rootfs/etc/security/faillock.conf	
+f	0644	rootfs/etc/security/group.conf	
+f	0644	rootfs/etc/security/limits.conf	
+d	0755	rootfs/etc/security/limits.d	
+f	0644	rootfs/etc/security/namespace.conf	
+d	0755	rootfs/etc/security/namespace.d	
+f	0755	rootfs/etc/security/namespace.init	
+f	0600	rootfs/etc/security/opasswd	
+f	0644	rootfs/etc/security/pam_env.conf	
+f	0644	rootfs/etc/security/pwhistory.conf	
+f	0644	rootfs/etc/security/sepermit.conf	
+f	0644	rootfs/etc/security/time.conf	
+d	0755	rootfs/etc/selinux	
+f	0644	rootfs/etc/selinux/semanage.conf	
+d	0755	rootfs/etc/sensors.d	
+f	0644	rootfs/etc/sensors.d/.placeholder	
+f	0644	rootfs/etc/sensors3.conf	
+f	0640	rootfs/etc/shadow	
+f	0644	rootfs/etc/shells	
+d	0755	rootfs/etc/skel	
+f	0644	rootfs/etc/skel/.bash_logout	
+f	0644	rootfs/etc/skel/.bashrc	
+f	0644	rootfs/etc/skel/.profile	
+d	0755	rootfs/etc/ssl	
+d	0755	rootfs/etc/ssl/certs	
+l	-	rootfs/etc/ssl/certs/002c0b4f.0	GlobalSign_Root_R46.pem
+l	-	rootfs/etc/ssl/certs/0179095f.0	BJCA_Global_Root_CA1.pem
+l	-	rootfs/etc/ssl/certs/02265526.0	Entrust_Root_Certification_Authority_-_G2.pem
+l	-	rootfs/etc/ssl/certs/062cdee6.0	GlobalSign_Root_CA_-_R3.pem
+l	-	rootfs/etc/ssl/certs/064e0aa9.0	QuoVadis_Root_CA_2_G3.pem
+l	-	rootfs/etc/ssl/certs/06dc52d5.0	SSL.com_EV_Root_Certification_Authority_RSA_R2.pem
+l	-	rootfs/etc/ssl/certs/09789157.0	Starfield_Services_Root_Certificate_Authority_-_G2.pem
+l	-	rootfs/etc/ssl/certs/0a775a30.0	GTS_Root_R3.pem
+l	-	rootfs/etc/ssl/certs/0b1b94ef.0	CFCA_EV_ROOT.pem
+l	-	rootfs/etc/ssl/certs/0b9bc432.0	ISRG_Root_X2.pem
+l	-	rootfs/etc/ssl/certs/0bf05006.0	SSL.com_Root_Certification_Authority_ECC.pem
+l	-	rootfs/etc/ssl/certs/0f5dc4f3.0	UCA_Extended_Validation_Root.pem
+l	-	rootfs/etc/ssl/certs/0f6fa695.0	GDCA_TrustAUTH_R5_ROOT.pem
+l	-	rootfs/etc/ssl/certs/1001acf7.0	GTS_Root_R1.pem
+l	-	rootfs/etc/ssl/certs/106f3e4d.0	Entrust_Root_Certification_Authority_-_EC1.pem
+l	-	rootfs/etc/ssl/certs/1cef98f5.0	TrustAsia_Global_Root_CA_G4.pem
+l	-	rootfs/etc/ssl/certs/1d3472b9.0	GlobalSign_ECC_Root_CA_-_R5.pem
+l	-	rootfs/etc/ssl/certs/1e08bfd1.0	IdenTrust_Public_Sector_Root_CA_1.pem
+l	-	rootfs/etc/ssl/certs/1e09d511.0	T-TeleSec_GlobalRoot_Class_2.pem
+l	-	rootfs/etc/ssl/certs/228f89db.0	CommScope_Public_Trust_ECC_Root-01.pem
+l	-	rootfs/etc/ssl/certs/244b5494.0	DigiCert_High_Assurance_EV_Root_CA.pem
+l	-	rootfs/etc/ssl/certs/2923b3f9.0	emSign_Root_CA_-_G1.pem
+l	-	rootfs/etc/ssl/certs/2ae6433e.0	CA_Disig_Root_R2.pem
+l	-	rootfs/etc/ssl/certs/2b349938.0	AffirmTrust_Commercial.pem
+l	-	rootfs/etc/ssl/certs/32888f65.0	Hellenic_Academic_and_Research_Institutions_RootCA_2015.pem
+l	-	rootfs/etc/ssl/certs/3513523f.0	DigiCert_Global_Root_CA.pem
+l	-	rootfs/etc/ssl/certs/3bde41ac.0	Autoridad_de_Certificacion_Firmaprofesional_CIF_A62634068.pem
+l	-	rootfs/etc/ssl/certs/3e359ba6.0	BJCA_Global_Root_CA2.pem
+l	-	rootfs/etc/ssl/certs/3fb36b73.0	NAVER_Global_Root_Certification_Authority.pem
+l	-	rootfs/etc/ssl/certs/40193066.0	Certum_Trusted_Network_CA_2.pem
+l	-	rootfs/etc/ssl/certs/4042bcee.0	ISRG_Root_X1.pem
+l	-	rootfs/etc/ssl/certs/40547a79.0	COMODO_Certification_Authority.pem
+l	-	rootfs/etc/ssl/certs/406c9bb1.0	emSign_Root_CA_-_C1.pem
+l	-	rootfs/etc/ssl/certs/48bec511.0	Certum_Trusted_Network_CA.pem
+l	-	rootfs/etc/ssl/certs/4b718d9b.0	emSign_ECC_Root_CA_-_C3.pem
+l	-	rootfs/etc/ssl/certs/4bfab552.0	Starfield_Root_Certificate_Authority_-_G2.pem
+l	-	rootfs/etc/ssl/certs/4f316efb.0	SwissSign_Gold_CA_-_G2.pem
+l	-	rootfs/etc/ssl/certs/4fd49c6c.0	CommScope_Public_Trust_RSA_Root-02.pem
+l	-	rootfs/etc/ssl/certs/5443e9e3.0	T-TeleSec_GlobalRoot_Class_3.pem
+l	-	rootfs/etc/ssl/certs/54657681.0	Buypass_Class_2_Root_CA.pem
+l	-	rootfs/etc/ssl/certs/5860aaa6.0	Security_Communication_ECC_RootCA1.pem
+l	-	rootfs/etc/ssl/certs/5931b5bc.0	D-TRUST_EV_Root_CA_1_2020.pem
+l	-	rootfs/etc/ssl/certs/5ad8a5d6.0	GlobalSign_Root_CA.pem
+l	-	rootfs/etc/ssl/certs/5cd81ad7.0	TeliaSonera_Root_CA_v1.pem
+l	-	rootfs/etc/ssl/certs/5f15c80c.0	TWCA_Global_Root_CA.pem
+l	-	rootfs/etc/ssl/certs/5f618aec.0	certSIGN_Root_CA_G2.pem
+l	-	rootfs/etc/ssl/certs/607986c7.0	DigiCert_Global_Root_G2.pem
+l	-	rootfs/etc/ssl/certs/616816f6.0	SecureSign_Root_CA12.pem
+l	-	rootfs/etc/ssl/certs/626dceaf.0	GTS_Root_R2.pem
+l	-	rootfs/etc/ssl/certs/653b494a.0	Baltimore_CyberTrust_Root.pem
+l	-	rootfs/etc/ssl/certs/68dd7389.0	Hongkong_Post_Root_CA_3.pem
+l	-	rootfs/etc/ssl/certs/6a9bdba3.0	SecureSign_Root_CA15.pem
+l	-	rootfs/etc/ssl/certs/6b99d060.0	Entrust_Root_Certification_Authority.pem
+l	-	rootfs/etc/ssl/certs/6d41d539.0	Amazon_Root_CA_2.pem
+l	-	rootfs/etc/ssl/certs/6fa5da56.0	SSL.com_Root_Certification_Authority_RSA.pem
+l	-	rootfs/etc/ssl/certs/706f604c.0	XRamp_Global_CA_Root.pem
+l	-	rootfs/etc/ssl/certs/749e9e03.0	QuoVadis_Root_CA_1_G3.pem
+l	-	rootfs/etc/ssl/certs/75d1b2ed.0	DigiCert_Trusted_Root_G4.pem
+l	-	rootfs/etc/ssl/certs/76faf6c0.0	QuoVadis_Root_CA_3.pem
+l	-	rootfs/etc/ssl/certs/7719f463.0	Hellenic_Academic_and_Research_Institutions_ECC_RootCA_2015.pem
+l	-	rootfs/etc/ssl/certs/773e07ad.0	OISTE_WISeKey_Global_Root_GC_CA.pem
+l	-	rootfs/etc/ssl/certs/7a3adc42.0	vTrus_Root_CA.pem
+l	-	rootfs/etc/ssl/certs/7a780d93.0	Certainly_Root_R1.pem
+l	-	rootfs/etc/ssl/certs/7f3d5d1d.0	DigiCert_Assured_ID_Root_G3.pem
+l	-	rootfs/etc/ssl/certs/7fa05551.0	Telekom_Security_TLS_RSA_Root_2023.pem
+l	-	rootfs/etc/ssl/certs/8160b96c.0	Microsec_e-Szigno_Root_CA_2009.pem
+l	-	rootfs/etc/ssl/certs/81f2d2b1.0	CommScope_Public_Trust_ECC_Root-02.pem
+l	-	rootfs/etc/ssl/certs/8312c4c1.0	CommScope_Public_Trust_RSA_Root-01.pem
+l	-	rootfs/etc/ssl/certs/8508e720.0	Certainly_Root_E1.pem
+l	-	rootfs/etc/ssl/certs/865fbdf9.0	SSL.com_TLS_ECC_Root_CA_2022.pem
+l	-	rootfs/etc/ssl/certs/878d9bca.0	SecureSign_Root_CA14.pem
+l	-	rootfs/etc/ssl/certs/8cb5ee0f.0	Amazon_Root_CA_3.pem
+l	-	rootfs/etc/ssl/certs/8d86cdd1.0	certSIGN_ROOT_CA.pem
+l	-	rootfs/etc/ssl/certs/8d89cda1.0	Microsoft_ECC_Root_Certificate_Authority_2017.pem
+l	-	rootfs/etc/ssl/certs/8f103249.0	Telia_Root_CA_v2.pem
+l	-	rootfs/etc/ssl/certs/9046744a.0	Sectigo_Public_Server_Authentication_Root_R46.pem
+l	-	rootfs/etc/ssl/certs/90c5a3c8.0	HiPKI_Root_CA_-_G1.pem
+l	-	rootfs/etc/ssl/certs/930ac5d2.0	Actalis_Authentication_Root_CA.pem
+l	-	rootfs/etc/ssl/certs/93bc0acc.0	AffirmTrust_Networking.pem
+l	-	rootfs/etc/ssl/certs/9482e63a.0	Certum_EC-384_CA.pem
+l	-	rootfs/etc/ssl/certs/9846683b.0	DigiCert_TLS_ECC_P384_Root_G5.pem
+l	-	rootfs/etc/ssl/certs/988a38cb.0	NetLock_Arany_=Class_Gold=_Főtanúsítvány.pem
+l	-	rootfs/etc/ssl/certs/9b46e03d.0	Atos_TrustedRoot_Root_CA_RSA_TLS_2021.pem
+l	-	rootfs/etc/ssl/certs/9b5697b0.0	Trustwave_Global_ECC_P256_Certification_Authority.pem
+l	-	rootfs/etc/ssl/certs/9bf03295.0	TrustAsia_Global_Root_CA_G3.pem
+l	-	rootfs/etc/ssl/certs/9c8dfbd4.0	AffirmTrust_Premium_ECC.pem
+l	-	rootfs/etc/ssl/certs/9d04f354.0	DigiCert_Assured_ID_Root_G2.pem
+l	-	rootfs/etc/ssl/certs/9ef4a08a.0	D-TRUST_BR_Root_CA_1_2020.pem
+l	-	rootfs/etc/ssl/certs/9f727ac7.0	HARICA_TLS_RSA_Root_CA_2021.pem
+l	-	rootfs/etc/ssl/certs/ACCVRAIZ1.pem	/usr/share/ca-certificates/mozilla/ACCVRAIZ1.crt
+l	-	rootfs/etc/ssl/certs/AC_RAIZ_FNMT-RCM.pem	/usr/share/ca-certificates/mozilla/AC_RAIZ_FNMT-RCM.crt
+l	-	rootfs/etc/ssl/certs/AC_RAIZ_FNMT-RCM_SERVIDORES_SEGUROS.pem	/usr/share/ca-certificates/mozilla/AC_RAIZ_FNMT-RCM_SERVIDORES_SEGUROS.crt
+l	-	rootfs/etc/ssl/certs/ANF_Secure_Server_Root_CA.pem	/usr/share/ca-certificates/mozilla/ANF_Secure_Server_Root_CA.crt
+l	-	rootfs/etc/ssl/certs/Actalis_Authentication_Root_CA.pem	/usr/share/ca-certificates/mozilla/Actalis_Authentication_Root_CA.crt
+l	-	rootfs/etc/ssl/certs/AffirmTrust_Commercial.pem	/usr/share/ca-certificates/mozilla/AffirmTrust_Commercial.crt
+l	-	rootfs/etc/ssl/certs/AffirmTrust_Networking.pem	/usr/share/ca-certificates/mozilla/AffirmTrust_Networking.crt
+l	-	rootfs/etc/ssl/certs/AffirmTrust_Premium.pem	/usr/share/ca-certificates/mozilla/AffirmTrust_Premium.crt
+l	-	rootfs/etc/ssl/certs/AffirmTrust_Premium_ECC.pem	/usr/share/ca-certificates/mozilla/AffirmTrust_Premium_ECC.crt
+l	-	rootfs/etc/ssl/certs/Amazon_Root_CA_1.pem	/usr/share/ca-certificates/mozilla/Amazon_Root_CA_1.crt
+l	-	rootfs/etc/ssl/certs/Amazon_Root_CA_2.pem	/usr/share/ca-certificates/mozilla/Amazon_Root_CA_2.crt
+l	-	rootfs/etc/ssl/certs/Amazon_Root_CA_3.pem	/usr/share/ca-certificates/mozilla/Amazon_Root_CA_3.crt
+l	-	rootfs/etc/ssl/certs/Amazon_Root_CA_4.pem	/usr/share/ca-certificates/mozilla/Amazon_Root_CA_4.crt
+l	-	rootfs/etc/ssl/certs/Atos_TrustedRoot_2011.pem	/usr/share/ca-certificates/mozilla/Atos_TrustedRoot_2011.crt
+l	-	rootfs/etc/ssl/certs/Atos_TrustedRoot_Root_CA_ECC_TLS_2021.pem	/usr/share/ca-certificates/mozilla/Atos_TrustedRoot_Root_CA_ECC_TLS_2021.crt
+l	-	rootfs/etc/ssl/certs/Atos_TrustedRoot_Root_CA_RSA_TLS_2021.pem	/usr/share/ca-certificates/mozilla/Atos_TrustedRoot_Root_CA_RSA_TLS_2021.crt
+l	-	rootfs/etc/ssl/certs/Autoridad_de_Certificacion_Firmaprofesional_CIF_A62634068.pem	/usr/share/ca-certificates/mozilla/Autoridad_de_Certificacion_Firmaprofesional_CIF_A62634068.crt
+l	-	rootfs/etc/ssl/certs/BJCA_Global_Root_CA1.pem	/usr/share/ca-certificates/mozilla/BJCA_Global_Root_CA1.crt
+l	-	rootfs/etc/ssl/certs/BJCA_Global_Root_CA2.pem	/usr/share/ca-certificates/mozilla/BJCA_Global_Root_CA2.crt
+l	-	rootfs/etc/ssl/certs/Baltimore_CyberTrust_Root.pem	/usr/share/ca-certificates/mozilla/Baltimore_CyberTrust_Root.crt
+l	-	rootfs/etc/ssl/certs/Buypass_Class_2_Root_CA.pem	/usr/share/ca-certificates/mozilla/Buypass_Class_2_Root_CA.crt
+l	-	rootfs/etc/ssl/certs/Buypass_Class_3_Root_CA.pem	/usr/share/ca-certificates/mozilla/Buypass_Class_3_Root_CA.crt
+l	-	rootfs/etc/ssl/certs/CA_Disig_Root_R2.pem	/usr/share/ca-certificates/mozilla/CA_Disig_Root_R2.crt
+l	-	rootfs/etc/ssl/certs/CFCA_EV_ROOT.pem	/usr/share/ca-certificates/mozilla/CFCA_EV_ROOT.crt
+l	-	rootfs/etc/ssl/certs/COMODO_Certification_Authority.pem	/usr/share/ca-certificates/mozilla/COMODO_Certification_Authority.crt
+l	-	rootfs/etc/ssl/certs/COMODO_ECC_Certification_Authority.pem	/usr/share/ca-certificates/mozilla/COMODO_ECC_Certification_Authority.crt
+l	-	rootfs/etc/ssl/certs/COMODO_RSA_Certification_Authority.pem	/usr/share/ca-certificates/mozilla/COMODO_RSA_Certification_Authority.crt
+l	-	rootfs/etc/ssl/certs/Certainly_Root_E1.pem	/usr/share/ca-certificates/mozilla/Certainly_Root_E1.crt
+l	-	rootfs/etc/ssl/certs/Certainly_Root_R1.pem	/usr/share/ca-certificates/mozilla/Certainly_Root_R1.crt
+l	-	rootfs/etc/ssl/certs/Certigna.pem	/usr/share/ca-certificates/mozilla/Certigna.crt
+l	-	rootfs/etc/ssl/certs/Certigna_Root_CA.pem	/usr/share/ca-certificates/mozilla/Certigna_Root_CA.crt
+l	-	rootfs/etc/ssl/certs/Certum_EC-384_CA.pem	/usr/share/ca-certificates/mozilla/Certum_EC-384_CA.crt
+l	-	rootfs/etc/ssl/certs/Certum_Trusted_Network_CA.pem	/usr/share/ca-certificates/mozilla/Certum_Trusted_Network_CA.crt
+l	-	rootfs/etc/ssl/certs/Certum_Trusted_Network_CA_2.pem	/usr/share/ca-certificates/mozilla/Certum_Trusted_Network_CA_2.crt
+l	-	rootfs/etc/ssl/certs/Certum_Trusted_Root_CA.pem	/usr/share/ca-certificates/mozilla/Certum_Trusted_Root_CA.crt
+l	-	rootfs/etc/ssl/certs/CommScope_Public_Trust_ECC_Root-01.pem	/usr/share/ca-certificates/mozilla/CommScope_Public_Trust_ECC_Root-01.crt
+l	-	rootfs/etc/ssl/certs/CommScope_Public_Trust_ECC_Root-02.pem	/usr/share/ca-certificates/mozilla/CommScope_Public_Trust_ECC_Root-02.crt
+l	-	rootfs/etc/ssl/certs/CommScope_Public_Trust_RSA_Root-01.pem	/usr/share/ca-certificates/mozilla/CommScope_Public_Trust_RSA_Root-01.crt
+l	-	rootfs/etc/ssl/certs/CommScope_Public_Trust_RSA_Root-02.pem	/usr/share/ca-certificates/mozilla/CommScope_Public_Trust_RSA_Root-02.crt
+l	-	rootfs/etc/ssl/certs/D-TRUST_BR_Root_CA_1_2020.pem	/usr/share/ca-certificates/mozilla/D-TRUST_BR_Root_CA_1_2020.crt
+l	-	rootfs/etc/ssl/certs/D-TRUST_BR_Root_CA_2_2023.pem	/usr/share/ca-certificates/mozilla/D-TRUST_BR_Root_CA_2_2023.crt
+l	-	rootfs/etc/ssl/certs/D-TRUST_EV_Root_CA_1_2020.pem	/usr/share/ca-certificates/mozilla/D-TRUST_EV_Root_CA_1_2020.crt
+l	-	rootfs/etc/ssl/certs/D-TRUST_EV_Root_CA_2_2023.pem	/usr/share/ca-certificates/mozilla/D-TRUST_EV_Root_CA_2_2023.crt
+l	-	rootfs/etc/ssl/certs/D-TRUST_Root_Class_3_CA_2_2009.pem	/usr/share/ca-certificates/mozilla/D-TRUST_Root_Class_3_CA_2_2009.crt
+l	-	rootfs/etc/ssl/certs/D-TRUST_Root_Class_3_CA_2_EV_2009.pem	/usr/share/ca-certificates/mozilla/D-TRUST_Root_Class_3_CA_2_EV_2009.crt
+l	-	rootfs/etc/ssl/certs/DigiCert_Assured_ID_Root_CA.pem	/usr/share/ca-certificates/mozilla/DigiCert_Assured_ID_Root_CA.crt
+l	-	rootfs/etc/ssl/certs/DigiCert_Assured_ID_Root_G2.pem	/usr/share/ca-certificates/mozilla/DigiCert_Assured_ID_Root_G2.crt
+l	-	rootfs/etc/ssl/certs/DigiCert_Assured_ID_Root_G3.pem	/usr/share/ca-certificates/mozilla/DigiCert_Assured_ID_Root_G3.crt
+l	-	rootfs/etc/ssl/certs/DigiCert_Global_Root_CA.pem	/usr/share/ca-certificates/mozilla/DigiCert_Global_Root_CA.crt
+l	-	rootfs/etc/ssl/certs/DigiCert_Global_Root_G2.pem	/usr/share/ca-certificates/mozilla/DigiCert_Global_Root_G2.crt
+l	-	rootfs/etc/ssl/certs/DigiCert_Global_Root_G3.pem	/usr/share/ca-certificates/mozilla/DigiCert_Global_Root_G3.crt
+l	-	rootfs/etc/ssl/certs/DigiCert_High_Assurance_EV_Root_CA.pem	/usr/share/ca-certificates/mozilla/DigiCert_High_Assurance_EV_Root_CA.crt
+l	-	rootfs/etc/ssl/certs/DigiCert_TLS_ECC_P384_Root_G5.pem	/usr/share/ca-certificates/mozilla/DigiCert_TLS_ECC_P384_Root_G5.crt
+l	-	rootfs/etc/ssl/certs/DigiCert_TLS_RSA4096_Root_G5.pem	/usr/share/ca-certificates/mozilla/DigiCert_TLS_RSA4096_Root_G5.crt
+l	-	rootfs/etc/ssl/certs/DigiCert_Trusted_Root_G4.pem	/usr/share/ca-certificates/mozilla/DigiCert_Trusted_Root_G4.crt
+l	-	rootfs/etc/ssl/certs/Entrust.net_Premium_2048_Secure_Server_CA.pem	/usr/share/ca-certificates/mozilla/Entrust.net_Premium_2048_Secure_Server_CA.crt
+l	-	rootfs/etc/ssl/certs/Entrust_Root_Certification_Authority.pem	/usr/share/ca-certificates/mozilla/Entrust_Root_Certification_Authority.crt
+l	-	rootfs/etc/ssl/certs/Entrust_Root_Certification_Authority_-_EC1.pem	/usr/share/ca-certificates/mozilla/Entrust_Root_Certification_Authority_-_EC1.crt
+l	-	rootfs/etc/ssl/certs/Entrust_Root_Certification_Authority_-_G2.pem	/usr/share/ca-certificates/mozilla/Entrust_Root_Certification_Authority_-_G2.crt
+l	-	rootfs/etc/ssl/certs/FIRMAPROFESIONAL_CA_ROOT-A_WEB.pem	/usr/share/ca-certificates/mozilla/FIRMAPROFESIONAL_CA_ROOT-A_WEB.crt
+l	-	rootfs/etc/ssl/certs/GDCA_TrustAUTH_R5_ROOT.pem	/usr/share/ca-certificates/mozilla/GDCA_TrustAUTH_R5_ROOT.crt
+l	-	rootfs/etc/ssl/certs/GLOBALTRUST_2020.pem	/usr/share/ca-certificates/mozilla/GLOBALTRUST_2020.crt
+l	-	rootfs/etc/ssl/certs/GTS_Root_R1.pem	/usr/share/ca-certificates/mozilla/GTS_Root_R1.crt
+l	-	rootfs/etc/ssl/certs/GTS_Root_R2.pem	/usr/share/ca-certificates/mozilla/GTS_Root_R2.crt
+l	-	rootfs/etc/ssl/certs/GTS_Root_R3.pem	/usr/share/ca-certificates/mozilla/GTS_Root_R3.crt
+l	-	rootfs/etc/ssl/certs/GTS_Root_R4.pem	/usr/share/ca-certificates/mozilla/GTS_Root_R4.crt
+l	-	rootfs/etc/ssl/certs/GlobalSign_ECC_Root_CA_-_R4.pem	/usr/share/ca-certificates/mozilla/GlobalSign_ECC_Root_CA_-_R4.crt
+l	-	rootfs/etc/ssl/certs/GlobalSign_ECC_Root_CA_-_R5.pem	/usr/share/ca-certificates/mozilla/GlobalSign_ECC_Root_CA_-_R5.crt
+l	-	rootfs/etc/ssl/certs/GlobalSign_Root_CA.pem	/usr/share/ca-certificates/mozilla/GlobalSign_Root_CA.crt
+l	-	rootfs/etc/ssl/certs/GlobalSign_Root_CA_-_R3.pem	/usr/share/ca-certificates/mozilla/GlobalSign_Root_CA_-_R3.crt
+l	-	rootfs/etc/ssl/certs/GlobalSign_Root_CA_-_R6.pem	/usr/share/ca-certificates/mozilla/GlobalSign_Root_CA_-_R6.crt
+l	-	rootfs/etc/ssl/certs/GlobalSign_Root_E46.pem	/usr/share/ca-certificates/mozilla/GlobalSign_Root_E46.crt
+l	-	rootfs/etc/ssl/certs/GlobalSign_Root_R46.pem	/usr/share/ca-certificates/mozilla/GlobalSign_Root_R46.crt
+l	-	rootfs/etc/ssl/certs/Go_Daddy_Class_2_CA.pem	/usr/share/ca-certificates/mozilla/Go_Daddy_Class_2_CA.crt
+l	-	rootfs/etc/ssl/certs/Go_Daddy_Root_Certificate_Authority_-_G2.pem	/usr/share/ca-certificates/mozilla/Go_Daddy_Root_Certificate_Authority_-_G2.crt
+l	-	rootfs/etc/ssl/certs/HARICA_TLS_ECC_Root_CA_2021.pem	/usr/share/ca-certificates/mozilla/HARICA_TLS_ECC_Root_CA_2021.crt
+l	-	rootfs/etc/ssl/certs/HARICA_TLS_RSA_Root_CA_2021.pem	/usr/share/ca-certificates/mozilla/HARICA_TLS_RSA_Root_CA_2021.crt
+l	-	rootfs/etc/ssl/certs/Hellenic_Academic_and_Research_Institutions_ECC_RootCA_2015.pem	/usr/share/ca-certificates/mozilla/Hellenic_Academic_and_Research_Institutions_ECC_RootCA_2015.crt
+l	-	rootfs/etc/ssl/certs/Hellenic_Academic_and_Research_Institutions_RootCA_2015.pem	/usr/share/ca-certificates/mozilla/Hellenic_Academic_and_Research_Institutions_RootCA_2015.crt
+l	-	rootfs/etc/ssl/certs/HiPKI_Root_CA_-_G1.pem	/usr/share/ca-certificates/mozilla/HiPKI_Root_CA_-_G1.crt
+l	-	rootfs/etc/ssl/certs/Hongkong_Post_Root_CA_3.pem	/usr/share/ca-certificates/mozilla/Hongkong_Post_Root_CA_3.crt
+l	-	rootfs/etc/ssl/certs/ISRG_Root_X1.pem	/usr/share/ca-certificates/mozilla/ISRG_Root_X1.crt
+l	-	rootfs/etc/ssl/certs/ISRG_Root_X2.pem	/usr/share/ca-certificates/mozilla/ISRG_Root_X2.crt
+l	-	rootfs/etc/ssl/certs/IdenTrust_Commercial_Root_CA_1.pem	/usr/share/ca-certificates/mozilla/IdenTrust_Commercial_Root_CA_1.crt
+l	-	rootfs/etc/ssl/certs/IdenTrust_Public_Sector_Root_CA_1.pem	/usr/share/ca-certificates/mozilla/IdenTrust_Public_Sector_Root_CA_1.crt
+l	-	rootfs/etc/ssl/certs/Izenpe.com.pem	/usr/share/ca-certificates/mozilla/Izenpe.com.crt
+l	-	rootfs/etc/ssl/certs/Microsec_e-Szigno_Root_CA_2009.pem	/usr/share/ca-certificates/mozilla/Microsec_e-Szigno_Root_CA_2009.crt
+l	-	rootfs/etc/ssl/certs/Microsoft_ECC_Root_Certificate_Authority_2017.pem	/usr/share/ca-certificates/mozilla/Microsoft_ECC_Root_Certificate_Authority_2017.crt
+l	-	rootfs/etc/ssl/certs/Microsoft_RSA_Root_Certificate_Authority_2017.pem	/usr/share/ca-certificates/mozilla/Microsoft_RSA_Root_Certificate_Authority_2017.crt
+l	-	rootfs/etc/ssl/certs/NAVER_Global_Root_Certification_Authority.pem	/usr/share/ca-certificates/mozilla/NAVER_Global_Root_Certification_Authority.crt
+l	-	rootfs/etc/ssl/certs/NetLock_Arany_=Class_Gold=_Főtanúsítvány.pem	/usr/share/ca-certificates/mozilla/NetLock_Arany_=Class_Gold=_Főtanúsítvány.crt
+l	-	rootfs/etc/ssl/certs/OISTE_WISeKey_Global_Root_GB_CA.pem	/usr/share/ca-certificates/mozilla/OISTE_WISeKey_Global_Root_GB_CA.crt
+l	-	rootfs/etc/ssl/certs/OISTE_WISeKey_Global_Root_GC_CA.pem	/usr/share/ca-certificates/mozilla/OISTE_WISeKey_Global_Root_GC_CA.crt
+l	-	rootfs/etc/ssl/certs/QuoVadis_Root_CA_1_G3.pem	/usr/share/ca-certificates/mozilla/QuoVadis_Root_CA_1_G3.crt
+l	-	rootfs/etc/ssl/certs/QuoVadis_Root_CA_2.pem	/usr/share/ca-certificates/mozilla/QuoVadis_Root_CA_2.crt
+l	-	rootfs/etc/ssl/certs/QuoVadis_Root_CA_2_G3.pem	/usr/share/ca-certificates/mozilla/QuoVadis_Root_CA_2_G3.crt
+l	-	rootfs/etc/ssl/certs/QuoVadis_Root_CA_3.pem	/usr/share/ca-certificates/mozilla/QuoVadis_Root_CA_3.crt
+l	-	rootfs/etc/ssl/certs/QuoVadis_Root_CA_3_G3.pem	/usr/share/ca-certificates/mozilla/QuoVadis_Root_CA_3_G3.crt
+l	-	rootfs/etc/ssl/certs/SSL.com_EV_Root_Certification_Authority_ECC.pem	/usr/share/ca-certificates/mozilla/SSL.com_EV_Root_Certification_Authority_ECC.crt
+l	-	rootfs/etc/ssl/certs/SSL.com_EV_Root_Certification_Authority_RSA_R2.pem	/usr/share/ca-certificates/mozilla/SSL.com_EV_Root_Certification_Authority_RSA_R2.crt
+l	-	rootfs/etc/ssl/certs/SSL.com_Root_Certification_Authority_ECC.pem	/usr/share/ca-certificates/mozilla/SSL.com_Root_Certification_Authority_ECC.crt
+l	-	rootfs/etc/ssl/certs/SSL.com_Root_Certification_Authority_RSA.pem	/usr/share/ca-certificates/mozilla/SSL.com_Root_Certification_Authority_RSA.crt
+l	-	rootfs/etc/ssl/certs/SSL.com_TLS_ECC_Root_CA_2022.pem	/usr/share/ca-certificates/mozilla/SSL.com_TLS_ECC_Root_CA_2022.crt
+l	-	rootfs/etc/ssl/certs/SSL.com_TLS_RSA_Root_CA_2022.pem	/usr/share/ca-certificates/mozilla/SSL.com_TLS_RSA_Root_CA_2022.crt
+l	-	rootfs/etc/ssl/certs/SZAFIR_ROOT_CA2.pem	/usr/share/ca-certificates/mozilla/SZAFIR_ROOT_CA2.crt
+l	-	rootfs/etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_E46.pem	/usr/share/ca-certificates/mozilla/Sectigo_Public_Server_Authentication_Root_E46.crt
+l	-	rootfs/etc/ssl/certs/Sectigo_Public_Server_Authentication_Root_R46.pem	/usr/share/ca-certificates/mozilla/Sectigo_Public_Server_Authentication_Root_R46.crt
+l	-	rootfs/etc/ssl/certs/SecureSign_Root_CA12.pem	/usr/share/ca-certificates/mozilla/SecureSign_Root_CA12.crt
+l	-	rootfs/etc/ssl/certs/SecureSign_Root_CA14.pem	/usr/share/ca-certificates/mozilla/SecureSign_Root_CA14.crt
+l	-	rootfs/etc/ssl/certs/SecureSign_Root_CA15.pem	/usr/share/ca-certificates/mozilla/SecureSign_Root_CA15.crt
+l	-	rootfs/etc/ssl/certs/SecureTrust_CA.pem	/usr/share/ca-certificates/mozilla/SecureTrust_CA.crt
+l	-	rootfs/etc/ssl/certs/Secure_Global_CA.pem	/usr/share/ca-certificates/mozilla/Secure_Global_CA.crt
+l	-	rootfs/etc/ssl/certs/Security_Communication_ECC_RootCA1.pem	/usr/share/ca-certificates/mozilla/Security_Communication_ECC_RootCA1.crt
+l	-	rootfs/etc/ssl/certs/Security_Communication_RootCA2.pem	/usr/share/ca-certificates/mozilla/Security_Communication_RootCA2.crt
+l	-	rootfs/etc/ssl/certs/Starfield_Class_2_CA.pem	/usr/share/ca-certificates/mozilla/Starfield_Class_2_CA.crt
+l	-	rootfs/etc/ssl/certs/Starfield_Root_Certificate_Authority_-_G2.pem	/usr/share/ca-certificates/mozilla/Starfield_Root_Certificate_Authority_-_G2.crt
+l	-	rootfs/etc/ssl/certs/Starfield_Services_Root_Certificate_Authority_-_G2.pem	/usr/share/ca-certificates/mozilla/Starfield_Services_Root_Certificate_Authority_-_G2.crt
+l	-	rootfs/etc/ssl/certs/SwissSign_Gold_CA_-_G2.pem	/usr/share/ca-certificates/mozilla/SwissSign_Gold_CA_-_G2.crt
+l	-	rootfs/etc/ssl/certs/T-TeleSec_GlobalRoot_Class_2.pem	/usr/share/ca-certificates/mozilla/T-TeleSec_GlobalRoot_Class_2.crt
+l	-	rootfs/etc/ssl/certs/T-TeleSec_GlobalRoot_Class_3.pem	/usr/share/ca-certificates/mozilla/T-TeleSec_GlobalRoot_Class_3.crt
+l	-	rootfs/etc/ssl/certs/TUBITAK_Kamu_SM_SSL_Kok_Sertifikasi_-_Surum_1.pem	/usr/share/ca-certificates/mozilla/TUBITAK_Kamu_SM_SSL_Kok_Sertifikasi_-_Surum_1.crt
+l	-	rootfs/etc/ssl/certs/TWCA_CYBER_Root_CA.pem	/usr/share/ca-certificates/mozilla/TWCA_CYBER_Root_CA.crt
+l	-	rootfs/etc/ssl/certs/TWCA_Global_Root_CA.pem	/usr/share/ca-certificates/mozilla/TWCA_Global_Root_CA.crt
+l	-	rootfs/etc/ssl/certs/TWCA_Root_Certification_Authority.pem	/usr/share/ca-certificates/mozilla/TWCA_Root_Certification_Authority.crt
+l	-	rootfs/etc/ssl/certs/Telekom_Security_TLS_ECC_Root_2020.pem	/usr/share/ca-certificates/mozilla/Telekom_Security_TLS_ECC_Root_2020.crt
+l	-	rootfs/etc/ssl/certs/Telekom_Security_TLS_RSA_Root_2023.pem	/usr/share/ca-certificates/mozilla/Telekom_Security_TLS_RSA_Root_2023.crt
+l	-	rootfs/etc/ssl/certs/TeliaSonera_Root_CA_v1.pem	/usr/share/ca-certificates/mozilla/TeliaSonera_Root_CA_v1.crt
+l	-	rootfs/etc/ssl/certs/Telia_Root_CA_v2.pem	/usr/share/ca-certificates/mozilla/Telia_Root_CA_v2.crt
+l	-	rootfs/etc/ssl/certs/TrustAsia_Global_Root_CA_G3.pem	/usr/share/ca-certificates/mozilla/TrustAsia_Global_Root_CA_G3.crt
+l	-	rootfs/etc/ssl/certs/TrustAsia_Global_Root_CA_G4.pem	/usr/share/ca-certificates/mozilla/TrustAsia_Global_Root_CA_G4.crt
+l	-	rootfs/etc/ssl/certs/Trustwave_Global_Certification_Authority.pem	/usr/share/ca-certificates/mozilla/Trustwave_Global_Certification_Authority.crt
+l	-	rootfs/etc/ssl/certs/Trustwave_Global_ECC_P256_Certification_Authority.pem	/usr/share/ca-certificates/mozilla/Trustwave_Global_ECC_P256_Certification_Authority.crt
+l	-	rootfs/etc/ssl/certs/Trustwave_Global_ECC_P384_Certification_Authority.pem	/usr/share/ca-certificates/mozilla/Trustwave_Global_ECC_P384_Certification_Authority.crt
+l	-	rootfs/etc/ssl/certs/TunTrust_Root_CA.pem	/usr/share/ca-certificates/mozilla/TunTrust_Root_CA.crt
+l	-	rootfs/etc/ssl/certs/UCA_Extended_Validation_Root.pem	/usr/share/ca-certificates/mozilla/UCA_Extended_Validation_Root.crt
+l	-	rootfs/etc/ssl/certs/UCA_Global_G2_Root.pem	/usr/share/ca-certificates/mozilla/UCA_Global_G2_Root.crt
+l	-	rootfs/etc/ssl/certs/USERTrust_ECC_Certification_Authority.pem	/usr/share/ca-certificates/mozilla/USERTrust_ECC_Certification_Authority.crt
+l	-	rootfs/etc/ssl/certs/USERTrust_RSA_Certification_Authority.pem	/usr/share/ca-certificates/mozilla/USERTrust_RSA_Certification_Authority.crt
+l	-	rootfs/etc/ssl/certs/XRamp_Global_CA_Root.pem	/usr/share/ca-certificates/mozilla/XRamp_Global_CA_Root.crt
+l	-	rootfs/etc/ssl/certs/a09a51ae.0	D-TRUST_EV_Root_CA_2_2023.pem
+l	-	rootfs/etc/ssl/certs/a3418fda.0	GTS_Root_R4.pem
+l	-	rootfs/etc/ssl/certs/a89d74c2.0	SSL.com_TLS_RSA_Root_CA_2022.pem
+l	-	rootfs/etc/ssl/certs/a94d09e5.0	ACCVRAIZ1.pem
+l	-	rootfs/etc/ssl/certs/aee5f10d.0	Entrust.net_Premium_2048_Secure_Server_CA.pem
+l	-	rootfs/etc/ssl/certs/b0e59380.0	GlobalSign_ECC_Root_CA_-_R4.pem
+l	-	rootfs/etc/ssl/certs/b1159c4c.0	DigiCert_Assured_ID_Root_CA.pem
+l	-	rootfs/etc/ssl/certs/b433981b.0	ANF_Secure_Server_Root_CA.pem
+l	-	rootfs/etc/ssl/certs/b66938e9.0	Secure_Global_CA.pem
+l	-	rootfs/etc/ssl/certs/b727005e.0	AffirmTrust_Premium.pem
+l	-	rootfs/etc/ssl/certs/b7a5b843.0	TWCA_Root_Certification_Authority.pem
+l	-	rootfs/etc/ssl/certs/b81b93f0.0	AC_RAIZ_FNMT-RCM_SERVIDORES_SEGUROS.pem
+l	-	rootfs/etc/ssl/certs/b8d25de6.0	TWCA_CYBER_Root_CA.pem
+l	-	rootfs/etc/ssl/certs/ba8887ce.0	FIRMAPROFESIONAL_CA_ROOT-A_WEB.pem
+l	-	rootfs/etc/ssl/certs/bf53fb88.0	Microsoft_RSA_Root_Certificate_Authority_2017.pem
+l	-	rootfs/etc/ssl/certs/c01eb047.0	UCA_Global_G2_Root.pem
+l	-	rootfs/etc/ssl/certs/c28a8a30.0	D-TRUST_Root_Class_3_CA_2_2009.pem
+f	0644	rootfs/etc/ssl/certs/ca-certificates.crt	
+l	-	rootfs/etc/ssl/certs/ca6e4ad9.0	ePKI_Root_Certification_Authority.pem
+l	-	rootfs/etc/ssl/certs/cbf06781.0	Go_Daddy_Root_Certificate_Authority_-_G2.pem
+l	-	rootfs/etc/ssl/certs/cc450945.0	Izenpe.com.pem
+l	-	rootfs/etc/ssl/certs/cd58d51e.0	Security_Communication_RootCA2.pem
+l	-	rootfs/etc/ssl/certs/cd8c0d63.0	AC_RAIZ_FNMT-RCM.pem
+l	-	rootfs/etc/ssl/certs/ce5e74ef.0	Amazon_Root_CA_1.pem
+l	-	rootfs/etc/ssl/certs/certSIGN_ROOT_CA.pem	/usr/share/ca-certificates/mozilla/certSIGN_ROOT_CA.crt
+l	-	rootfs/etc/ssl/certs/certSIGN_Root_CA_G2.pem	/usr/share/ca-certificates/mozilla/certSIGN_Root_CA_G2.crt
+l	-	rootfs/etc/ssl/certs/d4dae3dd.0	D-TRUST_Root_Class_3_CA_2_EV_2009.pem
+l	-	rootfs/etc/ssl/certs/d52c538d.0	DigiCert_TLS_RSA4096_Root_G5.pem
+l	-	rootfs/etc/ssl/certs/d6325660.0	COMODO_RSA_Certification_Authority.pem
+l	-	rootfs/etc/ssl/certs/d7e8dc79.0	QuoVadis_Root_CA_2.pem
+l	-	rootfs/etc/ssl/certs/d887a5bb.0	Trustwave_Global_ECC_P384_Certification_Authority.pem
+l	-	rootfs/etc/ssl/certs/da0cfd1d.0	Sectigo_Public_Server_Authentication_Root_E46.pem
+l	-	rootfs/etc/ssl/certs/dc4d6a89.0	GlobalSign_Root_CA_-_R6.pem
+l	-	rootfs/etc/ssl/certs/dd8e9d41.0	DigiCert_Global_Root_G3.pem
+l	-	rootfs/etc/ssl/certs/ddcda989.0	Telekom_Security_TLS_ECC_Root_2020.pem
+l	-	rootfs/etc/ssl/certs/de6d66f3.0	Amazon_Root_CA_4.pem
+l	-	rootfs/etc/ssl/certs/e-Szigno_Root_CA_2017.pem	/usr/share/ca-certificates/mozilla/e-Szigno_Root_CA_2017.crt
+l	-	rootfs/etc/ssl/certs/e113c810.0	Certigna.pem
+l	-	rootfs/etc/ssl/certs/e18bfb83.0	QuoVadis_Root_CA_3_G3.pem
+l	-	rootfs/etc/ssl/certs/e35234b1.0	Certum_Trusted_Root_CA.pem
+l	-	rootfs/etc/ssl/certs/e36a6752.0	Atos_TrustedRoot_2011.pem
+l	-	rootfs/etc/ssl/certs/e73d606e.0	OISTE_WISeKey_Global_Root_GB_CA.pem
+l	-	rootfs/etc/ssl/certs/e868b802.0	e-Szigno_Root_CA_2017.pem
+l	-	rootfs/etc/ssl/certs/e8de2f56.0	Buypass_Class_3_Root_CA.pem
+l	-	rootfs/etc/ssl/certs/ePKI_Root_Certification_Authority.pem	/usr/share/ca-certificates/mozilla/ePKI_Root_Certification_Authority.crt
+l	-	rootfs/etc/ssl/certs/ecccd8db.0	HARICA_TLS_ECC_Root_CA_2021.pem
+l	-	rootfs/etc/ssl/certs/ed858448.0	vTrus_ECC_Root_CA.pem
+l	-	rootfs/etc/ssl/certs/eed8c118.0	COMODO_ECC_Certification_Authority.pem
+l	-	rootfs/etc/ssl/certs/ef954a4e.0	IdenTrust_Commercial_Root_CA_1.pem
+l	-	rootfs/etc/ssl/certs/emSign_ECC_Root_CA_-_C3.pem	/usr/share/ca-certificates/mozilla/emSign_ECC_Root_CA_-_C3.crt
+l	-	rootfs/etc/ssl/certs/emSign_Root_CA_-_C1.pem	/usr/share/ca-certificates/mozilla/emSign_Root_CA_-_C1.crt
+l	-	rootfs/etc/ssl/certs/emSign_Root_CA_-_G1.pem	/usr/share/ca-certificates/mozilla/emSign_Root_CA_-_G1.crt
+l	-	rootfs/etc/ssl/certs/f081611a.0	Go_Daddy_Class_2_CA.pem
+l	-	rootfs/etc/ssl/certs/f0c70a8d.0	SSL.com_EV_Root_Certification_Authority_ECC.pem
+l	-	rootfs/etc/ssl/certs/f249de83.0	Trustwave_Global_Certification_Authority.pem
+l	-	rootfs/etc/ssl/certs/f30dd6ad.0	USERTrust_ECC_Certification_Authority.pem
+l	-	rootfs/etc/ssl/certs/f387163d.0	Starfield_Class_2_CA.pem
+l	-	rootfs/etc/ssl/certs/f39fc864.0	SecureTrust_CA.pem
+l	-	rootfs/etc/ssl/certs/f51bb24c.0	Certigna_Root_CA.pem
+l	-	rootfs/etc/ssl/certs/fa5da96b.0	GLOBALTRUST_2020.pem
+l	-	rootfs/etc/ssl/certs/fb717492.0	Atos_TrustedRoot_Root_CA_ECC_TLS_2021.pem
+l	-	rootfs/etc/ssl/certs/fc5a8f99.0	USERTrust_RSA_Certification_Authority.pem
+l	-	rootfs/etc/ssl/certs/fd64f3fc.0	TunTrust_Root_CA.pem
+l	-	rootfs/etc/ssl/certs/fe8a2cd8.0	SZAFIR_ROOT_CA2.pem
+l	-	rootfs/etc/ssl/certs/feffd413.0	GlobalSign_Root_E46.pem
+l	-	rootfs/etc/ssl/certs/ff34af3f.0	TUBITAK_Kamu_SM_SSL_Kok_Sertifikasi_-_Surum_1.pem
+l	-	rootfs/etc/ssl/certs/ffdd40f9.0	D-TRUST_BR_Root_CA_2_2023.pem
+l	-	rootfs/etc/ssl/certs/vTrus_ECC_Root_CA.pem	/usr/share/ca-certificates/mozilla/vTrus_ECC_Root_CA.crt
+l	-	rootfs/etc/ssl/certs/vTrus_Root_CA.pem	/usr/share/ca-certificates/mozilla/vTrus_Root_CA.crt
+f	0644	rootfs/etc/ssl/openssl.cnf	
+f	0644	rootfs/etc/subgid	
+f	0644	rootfs/etc/subuid	
+d	0755	rootfs/etc/systemd	
+d	0755	rootfs/etc/systemd/system	
+d	0755	rootfs/etc/systemd/system/timers.target.wants	
+l	-	rootfs/etc/systemd/system/timers.target.wants/apt-daily-upgrade.timer	/lib/systemd/system/apt-daily-upgrade.timer
+l	-	rootfs/etc/systemd/system/timers.target.wants/apt-daily.timer	/lib/systemd/system/apt-daily.timer
+l	-	rootfs/etc/systemd/system/timers.target.wants/dpkg-db-backup.timer	/lib/systemd/system/dpkg-db-backup.timer
+l	-	rootfs/etc/systemd/system/timers.target.wants/fstrim.timer	/lib/systemd/system/fstrim.timer
+d	0755	rootfs/etc/systemd/user	
+d	0755	rootfs/etc/terminfo	
+f	0644	rootfs/etc/terminfo/README	
+d	0755	rootfs/etc/update-motd.d	
+f	0755	rootfs/etc/update-motd.d/10-uname	
+f	0644	rootfs/etc/xattr.conf	
+d	0755	rootfs/home	
+l	-	rootfs/lib	usr/lib
+l	-	rootfs/lib64	usr/lib64
+d	0755	rootfs/media	
+d	0755	rootfs/mnt	
+d	0755	rootfs/opt	
+d	0755	rootfs/proc	
+d	0700	rootfs/root	
+f	0644	rootfs/root/.bashrc	
+f	0644	rootfs/root/.profile	
+d	0755	rootfs/run	
+d	0755	rootfs/run/lock	
+l	-	rootfs/sbin	usr/sbin
+d	0755	rootfs/srv	
+d	0755	rootfs/sys	
+d	0755	rootfs/tmp	
+d	0755	rootfs/usr	
+d	0755	rootfs/usr/bin	
+f	0755	rootfs/usr/bin/dash	
+l	-	rootfs/usr/bin/sh	dash
+d	0755	rootfs/usr/lib	
+f	0644	rootfs/usr/lib/os-release	
+d	0755	rootfs/usr/lib/ssl	
+l	-	rootfs/usr/lib/ssl/cert.pem	/etc/ssl/certs/ca-certificates.crt
+l	-	rootfs/usr/lib/ssl/certs	/etc/ssl/certs
+d	0755	rootfs/usr/lib/ssl/misc	
+f	0755	rootfs/usr/lib/ssl/misc/CA.pl	
+l	-	rootfs/usr/lib/ssl/misc/tsget	tsget.pl
+f	0755	rootfs/usr/lib/ssl/misc/tsget.pl	
+l	-	rootfs/usr/lib/ssl/openssl.cnf	/etc/ssl/openssl.cnf
+l	-	rootfs/usr/lib/ssl/private	/etc/ssl/private
+d	0755	rootfs/usr/lib/x86_64-linux-gnu	
+d	0755	rootfs/usr/lib/x86_64-linux-gnu/gconv	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ANSI_X3.110.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ARMSCII-8.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ASMO_449.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/BIG5.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/BIG5HKSCS.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/BRF.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP10007.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP1125.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP1250.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP1251.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP1252.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP1253.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP1254.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP1255.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP1256.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP1257.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP1258.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP737.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP770.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP771.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP772.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP773.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP774.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP775.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CP932.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CSN_369103.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/CWI.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/DEC-MCS.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EBCDIC-AT-DE-A.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EBCDIC-AT-DE.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EBCDIC-CA-FR.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EBCDIC-DK-NO-A.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EBCDIC-DK-NO.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EBCDIC-ES-A.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EBCDIC-ES-S.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EBCDIC-ES.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EBCDIC-FI-SE-A.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EBCDIC-FI-SE.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EBCDIC-FR.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EBCDIC-IS-FRISS.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EBCDIC-IT.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EBCDIC-PT.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EBCDIC-UK.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EBCDIC-US.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ECMA-CYRILLIC.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EUC-CN.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EUC-JISX0213.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EUC-JP-MS.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EUC-JP.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EUC-KR.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/EUC-TW.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/GB18030.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/GBBIG5.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/GBGBK.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/GBK.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/GEORGIAN-ACADEMY.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/GEORGIAN-PS.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/GOST_19768-74.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/GREEK-CCITT.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/GREEK7-OLD.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/GREEK7.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/HP-GREEK8.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/HP-ROMAN8.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/HP-ROMAN9.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/HP-THAI8.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/HP-TURKISH8.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM037.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM038.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1004.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1008.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1008_420.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1025.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1026.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1046.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1047.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1097.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1112.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1122.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1123.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1124.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1129.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1130.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1132.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1133.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1137.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1140.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1141.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1142.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1143.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1144.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1145.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1146.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1147.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1148.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1149.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1153.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1154.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1155.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1156.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1157.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1158.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1160.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1161.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1162.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1163.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1164.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1166.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1167.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM12712.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1364.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1371.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1388.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1390.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM1399.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM16804.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM256.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM273.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM274.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM275.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM277.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM278.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM280.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM281.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM284.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM285.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM290.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM297.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM420.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM423.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM424.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM437.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM4517.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM4899.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM4909.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM4971.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM500.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM5347.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM803.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM850.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM851.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM852.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM855.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM856.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM857.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM858.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM860.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM861.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM862.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM863.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM864.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM865.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM866.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM866NAV.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM868.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM869.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM870.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM871.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM874.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM875.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM880.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM891.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM901.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM902.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM903.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM9030.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM904.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM905.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM9066.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM918.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM921.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM922.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM930.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM932.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM933.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM935.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM937.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM939.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM943.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IBM9448.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/IEC_P27-1.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/INIS-8.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/INIS-CYRILLIC.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/INIS.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISIRI-3342.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO-2022-CN-EXT.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO-2022-CN.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO-2022-JP-3.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO-2022-JP.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO-2022-KR.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO-IR-197.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO-IR-209.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO646.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO8859-1.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO8859-10.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO8859-11.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO8859-13.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO8859-14.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO8859-15.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO8859-16.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO8859-2.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO8859-3.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO8859-4.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO8859-5.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO8859-6.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO8859-7.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO8859-8.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO8859-9.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO8859-9E.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO_10367-BOX.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO_11548-1.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO_2033.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO_5427-EXT.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO_5427.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO_5428.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO_6937-2.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/ISO_6937.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/JOHAB.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/KOI-8.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/KOI8-R.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/KOI8-RU.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/KOI8-T.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/KOI8-U.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/LATIN-GREEK-1.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/LATIN-GREEK.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/MAC-CENTRALEUROPE.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/MAC-IS.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/MAC-SAMI.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/MAC-UK.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/MACINTOSH.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/MIK.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/NATS-DANO.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/NATS-SEFI.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/PT154.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/RK1048.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/SAMI-WS2.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/SHIFT_JISX0213.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/SJIS.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/T.61.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/TCVN5712-1.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/TIS-620.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/TSCII.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/UHC.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/UNICODE.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/UTF-16.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/UTF-32.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/UTF-7.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/VISCII.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/gconv-modules	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/gconv-modules.cache	
+d	0755	rootfs/usr/lib/x86_64-linux-gnu/gconv/gconv-modules.d	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/gconv-modules.d/gconv-modules-extra.conf	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/libCNS.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/libGB.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/libISOIR165.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/libJIS.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/libJISX0213.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/gconv/libKSC.so	
+f	0755	rootfs/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libFLAC.so.14	libFLAC.so.14.0.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libFLAC.so.14.0.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libGL.so.1	libGL.so.1.7.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libGL.so.1.7.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libGLX.so.0	libGLX.so.0.0.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libGLX.so.0.0.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libGLdispatch.so.0	libGLdispatch.so.0.0.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libGLdispatch.so.0.0.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libX11-xcb.so.1	libX11-xcb.so.1.0.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libX11-xcb.so.1.0.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libX11.so.6	libX11.so.6.4.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libX11.so.6.4.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libXau.so.6	libXau.so.6.0.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libXau.so.6.0.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libXcomposite.so.1	libXcomposite.so.1.0.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libXcomposite.so.1.0.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libXcursor.so.1	libXcursor.so.1.0.2
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libXcursor.so.1.0.2	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libXdmcp.so.6	libXdmcp.so.6.0.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libXdmcp.so.6.0.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libXext.so.6	libXext.so.6.4.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libXext.so.6.4.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libXfixes.so.3	libXfixes.so.3.1.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libXfixes.so.3.1.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libXi.so.6	libXi.so.6.1.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libXi.so.6.1.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libXinerama.so.1	libXinerama.so.1.0.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libXinerama.so.1.0.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libXrandr.so.2	libXrandr.so.2.2.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libXrandr.so.2.2.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libXrender.so.1	libXrender.so.1.3.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libXrender.so.1.3.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libXxf86vm.so.1	libXxf86vm.so.1.0.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libXxf86vm.so.1.0.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libasyncns.so.0	libasyncns.so.0.3.1
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libasyncns.so.0.3.1	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libbrotlicommon.so.1	libbrotlicommon.so.1.1.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libbrotlicommon.so.1.1.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libbrotlidec.so.1	libbrotlidec.so.1.1.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libbrotlidec.so.1.1.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libbz2.so.1.0	libbz2.so.1.0.4
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libbz2.so.1.0.4	
+f	0755	rootfs/usr/lib/x86_64-linux-gnu/libc.so.6	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libcap.so.2	libcap.so.2.75
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libcap.so.2.75	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libdbus-1.so.3	libdbus-1.so.3.38.3
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libdbus-1.so.3.38.3	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libdl.so.2	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libdrm.so.2	libdrm.so.2.124.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libdrm.so.2.124.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libdrm_amdgpu.so.1	libdrm_amdgpu.so.1.124.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libdrm_amdgpu.so.1.124.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libexpat.so.1	libexpat.so.1.13.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libexpat.so.1.13.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libffi.so.8	libffi.so.8.1.4
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libffi.so.8.1.4	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libfontconfig.so.1	libfontconfig.so.1.12.1
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libfontconfig.so.1.12.1	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libfreetype.so.6	libfreetype.so.6.20.2
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libfreetype.so.6.20.2	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libgcc_s.so.1	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libgmp.so.10	libgmp.so.10.5.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libgmp.so.10.5.0	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libgnoverlay.so	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libgnutls.so.30	libgnutls.so.30.40.3
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libgnutls.so.30.40.3	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libhogweed.so.6	libhogweed.so.6.10
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libhogweed.so.6.10	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libidn2.so.0	libidn2.so.0.4.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libidn2.so.0.4.0	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libm.so.6	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libmp3lame.so.0	libmp3lame.so.0.0.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libmp3lame.so.0.0.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libmpg123.so.0	libmpg123.so.0.48.3
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libmpg123.so.0.48.3	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libnettle.so.8	libnettle.so.8.10
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libnettle.so.8.10	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libogg.so.0	libogg.so.0.8.5
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libogg.so.0.8.5	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libopus.so.0	libopus.so.0.10.1
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libopus.so.0.10.1	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libp11-kit.so.0	libp11-kit.so.0.4.1
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libp11-kit.so.0.4.1	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libpng16.so.16	libpng16.so.16.48.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libpng16.so.16.48.0	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libpthread.so.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libpulse.so.0	libpulse.so.0.24.3
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libpulse.so.0.24.3	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libresolv.so.2	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/librt.so.1	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libsndfile.so.1	libsndfile.so.1.0.37
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libsndfile.so.1.0.37	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libsystemd.so.0	libsystemd.so.0.40.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libsystemd.so.0.40.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libtasn1.so.6	libtasn1.so.6.6.4
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libtasn1.so.6.6.4	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libudev.so.1	libudev.so.1.7.10
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libudev.so.1.7.10	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libunistring.so.5	libunistring.so.5.2.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libunistring.so.5.2.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libvorbis.so.0	libvorbis.so.0.4.9
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libvorbis.so.0.4.9	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libvorbisenc.so.2	libvorbisenc.so.2.0.12
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libvorbisenc.so.2.0.12	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libwayland-client.so.0	libwayland-client.so.0.23.1
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libwayland-client.so.0.23.1	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libxcb.so.1	libxcb.so.1.1.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libxcb.so.1.1.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libxkbcommon.so.0	libxkbcommon.so.0.0.0
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libxkbcommon.so.0.0.0	
+l	-	rootfs/usr/lib/x86_64-linux-gnu/libz.so.1	libz.so.1.3.1
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/libz.so.1.3.1	
+d	0755	rootfs/usr/lib/x86_64-linux-gnu/pulseaudio	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/pulseaudio/libpulsecommon-17.0.so	
+f	0644	rootfs/usr/lib/x86_64-linux-gnu/pulseaudio/libpulsedsp.so	
+d	0755	rootfs/usr/lib64	
+l	-	rootfs/usr/lib64/ld-linux-x86-64.so.2	../lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+d	0755	rootfs/usr/share	
+d	0755	rootfs/usr/share/X11	
+f	0644	rootfs/usr/share/X11/XErrorDB	
+d	0755	rootfs/usr/share/X11/locale	
+d	0755	rootfs/usr/share/X11/locale/C	
+f	0644	rootfs/usr/share/X11/locale/C/Compose	
+f	0644	rootfs/usr/share/X11/locale/C/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/C/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/am_ET.UTF-8	
+f	0644	rootfs/usr/share/X11/locale/am_ET.UTF-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/am_ET.UTF-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/am_ET.UTF-8/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/armscii-8	
+f	0644	rootfs/usr/share/X11/locale/armscii-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/armscii-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/armscii-8/XLC_LOCALE	
+f	0644	rootfs/usr/share/X11/locale/compose.dir	
+d	0755	rootfs/usr/share/X11/locale/cs_CZ.UTF-8	
+f	0644	rootfs/usr/share/X11/locale/cs_CZ.UTF-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/cs_CZ.UTF-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/cs_CZ.UTF-8/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/el_GR.UTF-8	
+f	0644	rootfs/usr/share/X11/locale/el_GR.UTF-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/el_GR.UTF-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/el_GR.UTF-8/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/en_US.UTF-8	
+f	0644	rootfs/usr/share/X11/locale/en_US.UTF-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/en_US.UTF-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/en_US.UTF-8/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/fi_FI.UTF-8	
+f	0644	rootfs/usr/share/X11/locale/fi_FI.UTF-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/fi_FI.UTF-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/fi_FI.UTF-8/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/georgian-academy	
+f	0644	rootfs/usr/share/X11/locale/georgian-academy/Compose	
+f	0644	rootfs/usr/share/X11/locale/georgian-academy/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/georgian-academy/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/georgian-ps	
+f	0644	rootfs/usr/share/X11/locale/georgian-ps/Compose	
+f	0644	rootfs/usr/share/X11/locale/georgian-ps/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/georgian-ps/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/ibm-cp1133	
+f	0644	rootfs/usr/share/X11/locale/ibm-cp1133/Compose	
+f	0644	rootfs/usr/share/X11/locale/ibm-cp1133/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/ibm-cp1133/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/iscii-dev	
+f	0644	rootfs/usr/share/X11/locale/iscii-dev/Compose	
+f	0644	rootfs/usr/share/X11/locale/iscii-dev/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/iscii-dev/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/isiri-3342	
+f	0644	rootfs/usr/share/X11/locale/isiri-3342/Compose	
+f	0644	rootfs/usr/share/X11/locale/isiri-3342/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/isiri-3342/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/iso8859-1	
+f	0644	rootfs/usr/share/X11/locale/iso8859-1/Compose	
+f	0644	rootfs/usr/share/X11/locale/iso8859-1/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/iso8859-1/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/iso8859-10	
+f	0644	rootfs/usr/share/X11/locale/iso8859-10/Compose	
+f	0644	rootfs/usr/share/X11/locale/iso8859-10/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/iso8859-10/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/iso8859-11	
+f	0644	rootfs/usr/share/X11/locale/iso8859-11/Compose	
+f	0644	rootfs/usr/share/X11/locale/iso8859-11/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/iso8859-11/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/iso8859-13	
+f	0644	rootfs/usr/share/X11/locale/iso8859-13/Compose	
+f	0644	rootfs/usr/share/X11/locale/iso8859-13/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/iso8859-13/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/iso8859-14	
+f	0644	rootfs/usr/share/X11/locale/iso8859-14/Compose	
+f	0644	rootfs/usr/share/X11/locale/iso8859-14/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/iso8859-14/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/iso8859-15	
+f	0644	rootfs/usr/share/X11/locale/iso8859-15/Compose	
+f	0644	rootfs/usr/share/X11/locale/iso8859-15/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/iso8859-15/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/iso8859-2	
+f	0644	rootfs/usr/share/X11/locale/iso8859-2/Compose	
+f	0644	rootfs/usr/share/X11/locale/iso8859-2/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/iso8859-2/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/iso8859-3	
+f	0644	rootfs/usr/share/X11/locale/iso8859-3/Compose	
+f	0644	rootfs/usr/share/X11/locale/iso8859-3/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/iso8859-3/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/iso8859-4	
+f	0644	rootfs/usr/share/X11/locale/iso8859-4/Compose	
+f	0644	rootfs/usr/share/X11/locale/iso8859-4/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/iso8859-4/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/iso8859-5	
+f	0644	rootfs/usr/share/X11/locale/iso8859-5/Compose	
+f	0644	rootfs/usr/share/X11/locale/iso8859-5/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/iso8859-5/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/iso8859-6	
+f	0644	rootfs/usr/share/X11/locale/iso8859-6/Compose	
+f	0644	rootfs/usr/share/X11/locale/iso8859-6/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/iso8859-6/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/iso8859-7	
+f	0644	rootfs/usr/share/X11/locale/iso8859-7/Compose	
+f	0644	rootfs/usr/share/X11/locale/iso8859-7/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/iso8859-7/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/iso8859-8	
+f	0644	rootfs/usr/share/X11/locale/iso8859-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/iso8859-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/iso8859-8/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/iso8859-9	
+f	0644	rootfs/usr/share/X11/locale/iso8859-9/Compose	
+f	0644	rootfs/usr/share/X11/locale/iso8859-9/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/iso8859-9/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/iso8859-9e	
+f	0644	rootfs/usr/share/X11/locale/iso8859-9e/Compose	
+f	0644	rootfs/usr/share/X11/locale/iso8859-9e/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/iso8859-9e/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/ja	
+d	0755	rootfs/usr/share/X11/locale/ja.JIS	
+f	0644	rootfs/usr/share/X11/locale/ja.JIS/Compose	
+f	0644	rootfs/usr/share/X11/locale/ja.JIS/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/ja.JIS/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/ja.SJIS	
+f	0644	rootfs/usr/share/X11/locale/ja.SJIS/Compose	
+f	0644	rootfs/usr/share/X11/locale/ja.SJIS/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/ja.SJIS/XLC_LOCALE	
+f	0644	rootfs/usr/share/X11/locale/ja/Compose	
+f	0644	rootfs/usr/share/X11/locale/ja/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/ja/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/ja_JP.UTF-8	
+f	0644	rootfs/usr/share/X11/locale/ja_JP.UTF-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/ja_JP.UTF-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/ja_JP.UTF-8/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/km_KH.UTF-8	
+f	0644	rootfs/usr/share/X11/locale/km_KH.UTF-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/km_KH.UTF-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/km_KH.UTF-8/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/ko	
+f	0644	rootfs/usr/share/X11/locale/ko/Compose	
+f	0644	rootfs/usr/share/X11/locale/ko/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/ko/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/ko_KR.UTF-8	
+f	0644	rootfs/usr/share/X11/locale/ko_KR.UTF-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/ko_KR.UTF-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/ko_KR.UTF-8/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/koi8-c	
+f	0644	rootfs/usr/share/X11/locale/koi8-c/Compose	
+f	0644	rootfs/usr/share/X11/locale/koi8-c/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/koi8-c/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/koi8-r	
+f	0644	rootfs/usr/share/X11/locale/koi8-r/Compose	
+f	0644	rootfs/usr/share/X11/locale/koi8-r/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/koi8-r/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/koi8-u	
+f	0644	rootfs/usr/share/X11/locale/koi8-u/Compose	
+f	0644	rootfs/usr/share/X11/locale/koi8-u/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/koi8-u/XLC_LOCALE	
+f	0644	rootfs/usr/share/X11/locale/locale.alias	
+f	0644	rootfs/usr/share/X11/locale/locale.dir	
+d	0755	rootfs/usr/share/X11/locale/microsoft-cp1251	
+f	0644	rootfs/usr/share/X11/locale/microsoft-cp1251/Compose	
+f	0644	rootfs/usr/share/X11/locale/microsoft-cp1251/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/microsoft-cp1251/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/microsoft-cp1255	
+f	0644	rootfs/usr/share/X11/locale/microsoft-cp1255/Compose	
+f	0644	rootfs/usr/share/X11/locale/microsoft-cp1255/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/microsoft-cp1255/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/microsoft-cp1256	
+f	0644	rootfs/usr/share/X11/locale/microsoft-cp1256/Compose	
+f	0644	rootfs/usr/share/X11/locale/microsoft-cp1256/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/microsoft-cp1256/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/mulelao-1	
+f	0644	rootfs/usr/share/X11/locale/mulelao-1/Compose	
+f	0644	rootfs/usr/share/X11/locale/mulelao-1/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/mulelao-1/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/nokhchi-1	
+f	0644	rootfs/usr/share/X11/locale/nokhchi-1/Compose	
+f	0644	rootfs/usr/share/X11/locale/nokhchi-1/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/nokhchi-1/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/pt_BR.UTF-8	
+f	0644	rootfs/usr/share/X11/locale/pt_BR.UTF-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/pt_BR.UTF-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/pt_BR.UTF-8/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/pt_PT.UTF-8	
+f	0644	rootfs/usr/share/X11/locale/pt_PT.UTF-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/pt_PT.UTF-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/pt_PT.UTF-8/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/ru_RU.UTF-8	
+f	0644	rootfs/usr/share/X11/locale/ru_RU.UTF-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/ru_RU.UTF-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/ru_RU.UTF-8/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/sr_RS.UTF-8	
+f	0644	rootfs/usr/share/X11/locale/sr_RS.UTF-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/sr_RS.UTF-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/sr_RS.UTF-8/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/tatar-cyr	
+f	0644	rootfs/usr/share/X11/locale/tatar-cyr/Compose	
+f	0644	rootfs/usr/share/X11/locale/tatar-cyr/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/tatar-cyr/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/th_TH	
+d	0755	rootfs/usr/share/X11/locale/th_TH.UTF-8	
+f	0644	rootfs/usr/share/X11/locale/th_TH.UTF-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/th_TH.UTF-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/th_TH.UTF-8/XLC_LOCALE	
+f	0644	rootfs/usr/share/X11/locale/th_TH/Compose	
+f	0644	rootfs/usr/share/X11/locale/th_TH/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/th_TH/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/tscii-0	
+f	0644	rootfs/usr/share/X11/locale/tscii-0/Compose	
+f	0644	rootfs/usr/share/X11/locale/tscii-0/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/tscii-0/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/vi_VN.tcvn	
+f	0644	rootfs/usr/share/X11/locale/vi_VN.tcvn/Compose	
+f	0644	rootfs/usr/share/X11/locale/vi_VN.tcvn/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/vi_VN.tcvn/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/vi_VN.viscii	
+f	0644	rootfs/usr/share/X11/locale/vi_VN.viscii/Compose	
+f	0644	rootfs/usr/share/X11/locale/vi_VN.viscii/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/vi_VN.viscii/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/zh_CN	
+d	0755	rootfs/usr/share/X11/locale/zh_CN.UTF-8	
+f	0644	rootfs/usr/share/X11/locale/zh_CN.UTF-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/zh_CN.UTF-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/zh_CN.UTF-8/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/zh_CN.gb18030	
+f	0644	rootfs/usr/share/X11/locale/zh_CN.gb18030/Compose	
+f	0644	rootfs/usr/share/X11/locale/zh_CN.gb18030/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/zh_CN.gb18030/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/zh_CN.gbk	
+f	0644	rootfs/usr/share/X11/locale/zh_CN.gbk/Compose	
+f	0644	rootfs/usr/share/X11/locale/zh_CN.gbk/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/zh_CN.gbk/XLC_LOCALE	
+f	0644	rootfs/usr/share/X11/locale/zh_CN/Compose	
+f	0644	rootfs/usr/share/X11/locale/zh_CN/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/zh_CN/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/zh_HK.UTF-8	
+f	0644	rootfs/usr/share/X11/locale/zh_HK.UTF-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/zh_HK.UTF-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/zh_HK.UTF-8/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/zh_HK.big5	
+f	0644	rootfs/usr/share/X11/locale/zh_HK.big5/Compose	
+f	0644	rootfs/usr/share/X11/locale/zh_HK.big5/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/zh_HK.big5/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/zh_HK.big5hkscs	
+f	0644	rootfs/usr/share/X11/locale/zh_HK.big5hkscs/Compose	
+f	0644	rootfs/usr/share/X11/locale/zh_HK.big5hkscs/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/zh_HK.big5hkscs/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/zh_TW	
+d	0755	rootfs/usr/share/X11/locale/zh_TW.UTF-8	
+f	0644	rootfs/usr/share/X11/locale/zh_TW.UTF-8/Compose	
+f	0644	rootfs/usr/share/X11/locale/zh_TW.UTF-8/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/zh_TW.UTF-8/XLC_LOCALE	
+d	0755	rootfs/usr/share/X11/locale/zh_TW.big5	
+f	0644	rootfs/usr/share/X11/locale/zh_TW.big5/Compose	
+f	0644	rootfs/usr/share/X11/locale/zh_TW.big5/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/zh_TW.big5/XLC_LOCALE	
+f	0644	rootfs/usr/share/X11/locale/zh_TW/Compose	
+f	0644	rootfs/usr/share/X11/locale/zh_TW/XI18N_OBJS	
+f	0644	rootfs/usr/share/X11/locale/zh_TW/XLC_LOCALE	
+l	-	rootfs/usr/share/X11/rgb.txt	/etc/X11/rgb.txt
+d	0755	rootfs/usr/share/X11/xkb	
+d	0755	rootfs/usr/share/X11/xkb/compat	
+f	0644	rootfs/usr/share/X11/xkb/compat/README	
+f	0644	rootfs/usr/share/X11/xkb/compat/accessx	
+f	0644	rootfs/usr/share/X11/xkb/compat/basic	
+f	0644	rootfs/usr/share/X11/xkb/compat/caps	
+f	0644	rootfs/usr/share/X11/xkb/compat/complete	
+f	0644	rootfs/usr/share/X11/xkb/compat/grab	
+f	0644	rootfs/usr/share/X11/xkb/compat/grp_led	
+f	0644	rootfs/usr/share/X11/xkb/compat/iso9995	
+f	0644	rootfs/usr/share/X11/xkb/compat/japan	
+f	0644	rootfs/usr/share/X11/xkb/compat/ledcaps	
+f	0644	rootfs/usr/share/X11/xkb/compat/ledcompose	
+f	0644	rootfs/usr/share/X11/xkb/compat/lednum	
+f	0644	rootfs/usr/share/X11/xkb/compat/ledscroll	
+f	0644	rootfs/usr/share/X11/xkb/compat/level5	
+f	0644	rootfs/usr/share/X11/xkb/compat/misc	
+f	0644	rootfs/usr/share/X11/xkb/compat/mod_led	
+f	0644	rootfs/usr/share/X11/xkb/compat/mousekeys	
+f	0644	rootfs/usr/share/X11/xkb/compat/olpc	
+f	0644	rootfs/usr/share/X11/xkb/compat/pc	
+f	0644	rootfs/usr/share/X11/xkb/compat/pc98	
+f	0644	rootfs/usr/share/X11/xkb/compat/xfree86	
+f	0644	rootfs/usr/share/X11/xkb/compat/xtest	
+d	0755	rootfs/usr/share/X11/xkb/geometry	
+f	0644	rootfs/usr/share/X11/xkb/geometry/README	
+f	0644	rootfs/usr/share/X11/xkb/geometry/amiga	
+f	0644	rootfs/usr/share/X11/xkb/geometry/ataritt	
+f	0644	rootfs/usr/share/X11/xkb/geometry/chicony	
+f	0644	rootfs/usr/share/X11/xkb/geometry/dell	
+d	0755	rootfs/usr/share/X11/xkb/geometry/digital_vndr	
+f	0644	rootfs/usr/share/X11/xkb/geometry/digital_vndr/lk	
+f	0644	rootfs/usr/share/X11/xkb/geometry/digital_vndr/pc	
+f	0644	rootfs/usr/share/X11/xkb/geometry/digital_vndr/unix	
+f	0644	rootfs/usr/share/X11/xkb/geometry/everex	
+f	0644	rootfs/usr/share/X11/xkb/geometry/fujitsu	
+f	0644	rootfs/usr/share/X11/xkb/geometry/hhk	
+f	0644	rootfs/usr/share/X11/xkb/geometry/hp	
+f	0644	rootfs/usr/share/X11/xkb/geometry/keytronic	
+f	0644	rootfs/usr/share/X11/xkb/geometry/kinesis	
+f	0644	rootfs/usr/share/X11/xkb/geometry/macintosh	
+f	0644	rootfs/usr/share/X11/xkb/geometry/microsoft	
+f	0644	rootfs/usr/share/X11/xkb/geometry/nec	
+f	0644	rootfs/usr/share/X11/xkb/geometry/northgate	
+f	0644	rootfs/usr/share/X11/xkb/geometry/pc	
+f	0644	rootfs/usr/share/X11/xkb/geometry/sanwa	
+d	0755	rootfs/usr/share/X11/xkb/geometry/sgi_vndr	
+f	0644	rootfs/usr/share/X11/xkb/geometry/sgi_vndr/O2	
+f	0644	rootfs/usr/share/X11/xkb/geometry/sgi_vndr/indigo	
+f	0644	rootfs/usr/share/X11/xkb/geometry/sgi_vndr/indy	
+f	0644	rootfs/usr/share/X11/xkb/geometry/sony	
+f	0644	rootfs/usr/share/X11/xkb/geometry/steelseries	
+f	0644	rootfs/usr/share/X11/xkb/geometry/sun	
+f	0644	rootfs/usr/share/X11/xkb/geometry/teck	
+f	0644	rootfs/usr/share/X11/xkb/geometry/thinkpad	
+f	0644	rootfs/usr/share/X11/xkb/geometry/typematrix	
+f	0644	rootfs/usr/share/X11/xkb/geometry/winbook	
+d	0755	rootfs/usr/share/X11/xkb/keycodes	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/README	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/aliases	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/amiga	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/ataritt	
+d	0755	rootfs/usr/share/X11/xkb/keycodes/digital_vndr	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/digital_vndr/lk	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/digital_vndr/pc	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/empty	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/evdev	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/fujitsu	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/hp	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/ibm	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/jolla	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/macintosh	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/olpc	
+d	0755	rootfs/usr/share/X11/xkb/keycodes/sgi_vndr	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/sgi_vndr/indigo	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/sgi_vndr/indy	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/sgi_vndr/iris	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/sony	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/sun	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/xfree86	
+f	0644	rootfs/usr/share/X11/xkb/keycodes/xfree98	
+d	0755	rootfs/usr/share/X11/xkb/rules	
+f	0644	rootfs/usr/share/X11/xkb/rules/README	
+f	0644	rootfs/usr/share/X11/xkb/rules/base	
+f	0644	rootfs/usr/share/X11/xkb/rules/base.extras.xml	
+f	0644	rootfs/usr/share/X11/xkb/rules/base.lst	
+f	0644	rootfs/usr/share/X11/xkb/rules/base.xml	
+f	0644	rootfs/usr/share/X11/xkb/rules/evdev	
+f	0644	rootfs/usr/share/X11/xkb/rules/evdev.extras.xml	
+f	0644	rootfs/usr/share/X11/xkb/rules/evdev.lst	
+f	0644	rootfs/usr/share/X11/xkb/rules/evdev.xml	
+f	0644	rootfs/usr/share/X11/xkb/rules/xfree98	
+f	0644	rootfs/usr/share/X11/xkb/rules/xkb.dtd	
+l	-	rootfs/usr/share/X11/xkb/rules/xorg	base
+l	-	rootfs/usr/share/X11/xkb/rules/xorg.lst	base.lst
+l	-	rootfs/usr/share/X11/xkb/rules/xorg.xml	base.xml
+d	0755	rootfs/usr/share/X11/xkb/symbols	
+f	0644	rootfs/usr/share/X11/xkb/symbols/af	
+f	0644	rootfs/usr/share/X11/xkb/symbols/al	
+f	0644	rootfs/usr/share/X11/xkb/symbols/altwin	
+f	0644	rootfs/usr/share/X11/xkb/symbols/am	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ancient	
+f	0644	rootfs/usr/share/X11/xkb/symbols/apl	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ara	
+f	0644	rootfs/usr/share/X11/xkb/symbols/at	
+f	0644	rootfs/usr/share/X11/xkb/symbols/au	
+f	0644	rootfs/usr/share/X11/xkb/symbols/az	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ba	
+f	0644	rootfs/usr/share/X11/xkb/symbols/bd	
+f	0644	rootfs/usr/share/X11/xkb/symbols/be	
+f	0644	rootfs/usr/share/X11/xkb/symbols/bg	
+f	0644	rootfs/usr/share/X11/xkb/symbols/bqn	
+f	0644	rootfs/usr/share/X11/xkb/symbols/br	
+f	0644	rootfs/usr/share/X11/xkb/symbols/brai	
+f	0644	rootfs/usr/share/X11/xkb/symbols/bt	
+f	0644	rootfs/usr/share/X11/xkb/symbols/bw	
+f	0644	rootfs/usr/share/X11/xkb/symbols/by	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ca	
+f	0644	rootfs/usr/share/X11/xkb/symbols/capslock	
+f	0644	rootfs/usr/share/X11/xkb/symbols/cd	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ch	
+f	0644	rootfs/usr/share/X11/xkb/symbols/cm	
+f	0644	rootfs/usr/share/X11/xkb/symbols/cn	
+f	0644	rootfs/usr/share/X11/xkb/symbols/compose	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ctrl	
+f	0644	rootfs/usr/share/X11/xkb/symbols/cz	
+f	0644	rootfs/usr/share/X11/xkb/symbols/de	
+d	0755	rootfs/usr/share/X11/xkb/symbols/digital_vndr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/digital_vndr/lk	
+f	0644	rootfs/usr/share/X11/xkb/symbols/digital_vndr/pc	
+f	0644	rootfs/usr/share/X11/xkb/symbols/digital_vndr/us	
+f	0644	rootfs/usr/share/X11/xkb/symbols/digital_vndr/vt	
+f	0644	rootfs/usr/share/X11/xkb/symbols/dk	
+f	0644	rootfs/usr/share/X11/xkb/symbols/dz	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ee	
+f	0644	rootfs/usr/share/X11/xkb/symbols/eg	
+f	0644	rootfs/usr/share/X11/xkb/symbols/empty	
+f	0644	rootfs/usr/share/X11/xkb/symbols/epo	
+f	0644	rootfs/usr/share/X11/xkb/symbols/es	
+f	0644	rootfs/usr/share/X11/xkb/symbols/et	
+f	0644	rootfs/usr/share/X11/xkb/symbols/eu	
+f	0644	rootfs/usr/share/X11/xkb/symbols/eurosign	
+f	0644	rootfs/usr/share/X11/xkb/symbols/fi	
+f	0644	rootfs/usr/share/X11/xkb/symbols/fo	
+f	0644	rootfs/usr/share/X11/xkb/symbols/fr	
+d	0755	rootfs/usr/share/X11/xkb/symbols/fujitsu_vndr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/fujitsu_vndr/jp	
+f	0644	rootfs/usr/share/X11/xkb/symbols/fujitsu_vndr/us	
+f	0644	rootfs/usr/share/X11/xkb/symbols/gb	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ge	
+f	0644	rootfs/usr/share/X11/xkb/symbols/gh	
+f	0644	rootfs/usr/share/X11/xkb/symbols/gn	
+f	0644	rootfs/usr/share/X11/xkb/symbols/gr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/grab	
+f	0644	rootfs/usr/share/X11/xkb/symbols/group	
+d	0755	rootfs/usr/share/X11/xkb/symbols/hp_vndr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/hp_vndr/us	
+f	0644	rootfs/usr/share/X11/xkb/symbols/hr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/hu	
+f	0644	rootfs/usr/share/X11/xkb/symbols/id	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ie	
+f	0644	rootfs/usr/share/X11/xkb/symbols/il	
+f	0644	rootfs/usr/share/X11/xkb/symbols/in	
+f	0644	rootfs/usr/share/X11/xkb/symbols/inet	
+f	0644	rootfs/usr/share/X11/xkb/symbols/iq	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ir	
+f	0644	rootfs/usr/share/X11/xkb/symbols/is	
+f	0644	rootfs/usr/share/X11/xkb/symbols/it	
+d	0755	rootfs/usr/share/X11/xkb/symbols/jolla_vndr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/jolla_vndr/sbj	
+f	0644	rootfs/usr/share/X11/xkb/symbols/jp	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ke	
+f	0644	rootfs/usr/share/X11/xkb/symbols/keypad	
+f	0644	rootfs/usr/share/X11/xkb/symbols/kg	
+f	0644	rootfs/usr/share/X11/xkb/symbols/kh	
+f	0644	rootfs/usr/share/X11/xkb/symbols/kpdl	
+f	0644	rootfs/usr/share/X11/xkb/symbols/kr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/kz	
+f	0644	rootfs/usr/share/X11/xkb/symbols/la	
+f	0644	rootfs/usr/share/X11/xkb/symbols/latam	
+f	0644	rootfs/usr/share/X11/xkb/symbols/latin	
+f	0644	rootfs/usr/share/X11/xkb/symbols/level2	
+f	0644	rootfs/usr/share/X11/xkb/symbols/level3	
+f	0644	rootfs/usr/share/X11/xkb/symbols/level5	
+f	0644	rootfs/usr/share/X11/xkb/symbols/lk	
+f	0644	rootfs/usr/share/X11/xkb/symbols/lt	
+f	0644	rootfs/usr/share/X11/xkb/symbols/lv	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ma	
+d	0755	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr/apple	
+f	0644	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr/ch	
+f	0644	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr/de	
+f	0644	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr/dk	
+f	0644	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr/fi	
+f	0644	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr/fr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr/gb	
+f	0644	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr/is	
+f	0644	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr/it	
+f	0644	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr/jp	
+f	0644	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr/latam	
+f	0644	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr/nl	
+f	0644	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr/no	
+f	0644	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr/pt	
+f	0644	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr/se	
+f	0644	rootfs/usr/share/X11/xkb/symbols/macintosh_vndr/us	
+f	0644	rootfs/usr/share/X11/xkb/symbols/md	
+f	0644	rootfs/usr/share/X11/xkb/symbols/me	
+f	0644	rootfs/usr/share/X11/xkb/symbols/mk	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ml	
+f	0644	rootfs/usr/share/X11/xkb/symbols/mm	
+f	0644	rootfs/usr/share/X11/xkb/symbols/mn	
+f	0644	rootfs/usr/share/X11/xkb/symbols/mt	
+f	0644	rootfs/usr/share/X11/xkb/symbols/mv	
+f	0644	rootfs/usr/share/X11/xkb/symbols/my	
+f	0644	rootfs/usr/share/X11/xkb/symbols/nbsp	
+d	0755	rootfs/usr/share/X11/xkb/symbols/nec_vndr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/nec_vndr/jp	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ng	
+f	0644	rootfs/usr/share/X11/xkb/symbols/nl	
+f	0644	rootfs/usr/share/X11/xkb/symbols/no	
+f	0644	rootfs/usr/share/X11/xkb/symbols/np	
+f	0644	rootfs/usr/share/X11/xkb/symbols/nz	
+f	0644	rootfs/usr/share/X11/xkb/symbols/olpc	
+f	0644	rootfs/usr/share/X11/xkb/symbols/parens	
+f	0644	rootfs/usr/share/X11/xkb/symbols/pc	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ph	
+f	0644	rootfs/usr/share/X11/xkb/symbols/pk	
+f	0644	rootfs/usr/share/X11/xkb/symbols/pl	
+f	0644	rootfs/usr/share/X11/xkb/symbols/pt	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ro	
+f	0644	rootfs/usr/share/X11/xkb/symbols/rs	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ru	
+f	0644	rootfs/usr/share/X11/xkb/symbols/rupeesign	
+f	0644	rootfs/usr/share/X11/xkb/symbols/scrolllock	
+f	0644	rootfs/usr/share/X11/xkb/symbols/se	
+d	0755	rootfs/usr/share/X11/xkb/symbols/sgi_vndr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sgi_vndr/jp	
+d	0755	rootfs/usr/share/X11/xkb/symbols/sharp_vndr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sharp_vndr/sl-c3x00	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sharp_vndr/ws003sh	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sharp_vndr/ws007sh	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sharp_vndr/ws011sh	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sharp_vndr/ws020sh	
+f	0644	rootfs/usr/share/X11/xkb/symbols/shift	
+f	0644	rootfs/usr/share/X11/xkb/symbols/si	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sk	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sn	
+d	0755	rootfs/usr/share/X11/xkb/symbols/sony_vndr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sony_vndr/us	
+f	0644	rootfs/usr/share/X11/xkb/symbols/srvr_ctrl	
+f	0644	rootfs/usr/share/X11/xkb/symbols/srvrkeys	
+d	0755	rootfs/usr/share/X11/xkb/symbols/sun_vndr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/ara	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/be	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/br	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/ca	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/ch	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/cz	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/de	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/dk	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/ee	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/es	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/fi	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/fr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/gb	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/gr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/it	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/jp	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/kr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/lt	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/lv	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/nl	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/no	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/pl	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/pt	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/ro	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/ru	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/se	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/sk	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/solaris	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/tr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/tw	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/ua	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sun_vndr/us	
+f	0644	rootfs/usr/share/X11/xkb/symbols/sy	
+f	0644	rootfs/usr/share/X11/xkb/symbols/terminate	
+f	0644	rootfs/usr/share/X11/xkb/symbols/tg	
+f	0644	rootfs/usr/share/X11/xkb/symbols/th	
+f	0644	rootfs/usr/share/X11/xkb/symbols/tj	
+f	0644	rootfs/usr/share/X11/xkb/symbols/tm	
+f	0644	rootfs/usr/share/X11/xkb/symbols/tr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/trans	
+f	0644	rootfs/usr/share/X11/xkb/symbols/tw	
+f	0644	rootfs/usr/share/X11/xkb/symbols/typo	
+f	0644	rootfs/usr/share/X11/xkb/symbols/tz	
+f	0644	rootfs/usr/share/X11/xkb/symbols/ua	
+f	0644	rootfs/usr/share/X11/xkb/symbols/us	
+f	0644	rootfs/usr/share/X11/xkb/symbols/uz	
+f	0644	rootfs/usr/share/X11/xkb/symbols/vn	
+d	0755	rootfs/usr/share/X11/xkb/symbols/xfree68_vndr	
+f	0644	rootfs/usr/share/X11/xkb/symbols/xfree68_vndr/amiga	
+f	0644	rootfs/usr/share/X11/xkb/symbols/xfree68_vndr/ataritt	
+f	0644	rootfs/usr/share/X11/xkb/symbols/za	
+d	0755	rootfs/usr/share/X11/xkb/types	
+f	0644	rootfs/usr/share/X11/xkb/types/README	
+f	0644	rootfs/usr/share/X11/xkb/types/basic	
+f	0644	rootfs/usr/share/X11/xkb/types/cancel	
+f	0644	rootfs/usr/share/X11/xkb/types/caps	
+f	0644	rootfs/usr/share/X11/xkb/types/complete	
+f	0644	rootfs/usr/share/X11/xkb/types/default	
+f	0644	rootfs/usr/share/X11/xkb/types/extra	
+f	0644	rootfs/usr/share/X11/xkb/types/iso9995	
+f	0644	rootfs/usr/share/X11/xkb/types/level5	
+f	0644	rootfs/usr/share/X11/xkb/types/mousekeys	
+f	0644	rootfs/usr/share/X11/xkb/types/numpad	
+f	0644	rootfs/usr/share/X11/xkb/types/pc	
+d	0755	rootfs/usr/share/ca-certificates	
+d	0755	rootfs/usr/share/ca-certificates/mozilla	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/ACCVRAIZ1.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/AC_RAIZ_FNMT-RCM.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/AC_RAIZ_FNMT-RCM_SERVIDORES_SEGUROS.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/ANF_Secure_Server_Root_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Actalis_Authentication_Root_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/AffirmTrust_Commercial.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/AffirmTrust_Networking.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/AffirmTrust_Premium.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/AffirmTrust_Premium_ECC.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Amazon_Root_CA_1.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Amazon_Root_CA_2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Amazon_Root_CA_3.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Amazon_Root_CA_4.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Atos_TrustedRoot_2011.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Atos_TrustedRoot_Root_CA_ECC_TLS_2021.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Atos_TrustedRoot_Root_CA_RSA_TLS_2021.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Autoridad_de_Certificacion_Firmaprofesional_CIF_A62634068.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/BJCA_Global_Root_CA1.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/BJCA_Global_Root_CA2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Baltimore_CyberTrust_Root.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Buypass_Class_2_Root_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Buypass_Class_3_Root_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/CA_Disig_Root_R2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/CFCA_EV_ROOT.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/COMODO_Certification_Authority.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/COMODO_ECC_Certification_Authority.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/COMODO_RSA_Certification_Authority.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Certainly_Root_E1.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Certainly_Root_R1.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Certigna.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Certigna_Root_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Certum_EC-384_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Certum_Trusted_Network_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Certum_Trusted_Network_CA_2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Certum_Trusted_Root_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/CommScope_Public_Trust_ECC_Root-01.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/CommScope_Public_Trust_ECC_Root-02.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/CommScope_Public_Trust_RSA_Root-01.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/CommScope_Public_Trust_RSA_Root-02.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/D-TRUST_BR_Root_CA_1_2020.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/D-TRUST_BR_Root_CA_2_2023.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/D-TRUST_EV_Root_CA_1_2020.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/D-TRUST_EV_Root_CA_2_2023.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/D-TRUST_Root_Class_3_CA_2_2009.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/D-TRUST_Root_Class_3_CA_2_EV_2009.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/DigiCert_Assured_ID_Root_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/DigiCert_Assured_ID_Root_G2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/DigiCert_Assured_ID_Root_G3.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/DigiCert_Global_Root_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/DigiCert_Global_Root_G2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/DigiCert_Global_Root_G3.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/DigiCert_High_Assurance_EV_Root_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/DigiCert_TLS_ECC_P384_Root_G5.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/DigiCert_TLS_RSA4096_Root_G5.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/DigiCert_Trusted_Root_G4.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Entrust.net_Premium_2048_Secure_Server_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Entrust_Root_Certification_Authority.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Entrust_Root_Certification_Authority_-_EC1.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Entrust_Root_Certification_Authority_-_G2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/FIRMAPROFESIONAL_CA_ROOT-A_WEB.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/GDCA_TrustAUTH_R5_ROOT.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/GLOBALTRUST_2020.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/GTS_Root_R1.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/GTS_Root_R2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/GTS_Root_R3.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/GTS_Root_R4.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/GlobalSign_ECC_Root_CA_-_R4.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/GlobalSign_ECC_Root_CA_-_R5.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/GlobalSign_Root_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/GlobalSign_Root_CA_-_R3.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/GlobalSign_Root_CA_-_R6.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/GlobalSign_Root_E46.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/GlobalSign_Root_R46.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Go_Daddy_Class_2_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Go_Daddy_Root_Certificate_Authority_-_G2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/HARICA_TLS_ECC_Root_CA_2021.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/HARICA_TLS_RSA_Root_CA_2021.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Hellenic_Academic_and_Research_Institutions_ECC_RootCA_2015.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Hellenic_Academic_and_Research_Institutions_RootCA_2015.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/HiPKI_Root_CA_-_G1.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Hongkong_Post_Root_CA_3.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/ISRG_Root_X1.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/ISRG_Root_X2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/IdenTrust_Commercial_Root_CA_1.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/IdenTrust_Public_Sector_Root_CA_1.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Izenpe.com.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Microsec_e-Szigno_Root_CA_2009.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Microsoft_ECC_Root_Certificate_Authority_2017.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Microsoft_RSA_Root_Certificate_Authority_2017.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/NAVER_Global_Root_Certification_Authority.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/NetLock_Arany_=Class_Gold=_Főtanúsítvány.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/OISTE_WISeKey_Global_Root_GB_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/OISTE_WISeKey_Global_Root_GC_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/QuoVadis_Root_CA_1_G3.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/QuoVadis_Root_CA_2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/QuoVadis_Root_CA_2_G3.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/QuoVadis_Root_CA_3.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/QuoVadis_Root_CA_3_G3.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/SSL.com_EV_Root_Certification_Authority_ECC.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/SSL.com_EV_Root_Certification_Authority_RSA_R2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/SSL.com_Root_Certification_Authority_ECC.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/SSL.com_Root_Certification_Authority_RSA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/SSL.com_TLS_ECC_Root_CA_2022.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/SSL.com_TLS_RSA_Root_CA_2022.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/SZAFIR_ROOT_CA2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Sectigo_Public_Server_Authentication_Root_E46.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Sectigo_Public_Server_Authentication_Root_R46.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/SecureSign_Root_CA12.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/SecureSign_Root_CA14.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/SecureSign_Root_CA15.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/SecureTrust_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Secure_Global_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Security_Communication_ECC_RootCA1.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Security_Communication_RootCA2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Starfield_Class_2_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Starfield_Root_Certificate_Authority_-_G2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Starfield_Services_Root_Certificate_Authority_-_G2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/SwissSign_Gold_CA_-_G2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/T-TeleSec_GlobalRoot_Class_2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/T-TeleSec_GlobalRoot_Class_3.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/TUBITAK_Kamu_SM_SSL_Kok_Sertifikasi_-_Surum_1.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/TWCA_CYBER_Root_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/TWCA_Global_Root_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/TWCA_Root_Certification_Authority.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Telekom_Security_TLS_ECC_Root_2020.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Telekom_Security_TLS_RSA_Root_2023.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/TeliaSonera_Root_CA_v1.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Telia_Root_CA_v2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/TrustAsia_Global_Root_CA_G3.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/TrustAsia_Global_Root_CA_G4.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Trustwave_Global_Certification_Authority.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Trustwave_Global_ECC_P256_Certification_Authority.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/Trustwave_Global_ECC_P384_Certification_Authority.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/TunTrust_Root_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/UCA_Extended_Validation_Root.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/UCA_Global_G2_Root.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/USERTrust_ECC_Certification_Authority.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/USERTrust_RSA_Certification_Authority.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/XRamp_Global_CA_Root.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/certSIGN_ROOT_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/certSIGN_Root_CA_G2.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/e-Szigno_Root_CA_2017.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/ePKI_Root_Certification_Authority.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/emSign_ECC_Root_CA_-_C3.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/emSign_Root_CA_-_C1.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/emSign_Root_CA_-_G1.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/vTrus_ECC_Root_CA.crt	
+f	0644	rootfs/usr/share/ca-certificates/mozilla/vTrus_Root_CA.crt	
+d	0755	rootfs/usr/share/fontconfig	
+d	0755	rootfs/usr/share/fontconfig/conf.avail	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/05-reset-dirs-sample.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/09-autohint-if-no-hinting.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/10-autohint.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/10-hinting-full.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/10-hinting-medium.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/10-hinting-none.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/10-hinting-slight.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/10-no-antialias.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/10-scale-bitmap-fonts.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/10-sub-pixel-bgr.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/10-sub-pixel-none.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/10-sub-pixel-rgb.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/10-sub-pixel-vbgr.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/10-sub-pixel-vrgb.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/10-unhinted.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/10-yes-antialias.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/11-lcdfilter-default.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/11-lcdfilter-legacy.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/11-lcdfilter-light.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/11-lcdfilter-none.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/20-unhint-small-vera.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/25-unhint-nonlatin.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/30-metric-aliases.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/35-lang-normalize.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/40-nonlatin.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/45-generic.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/45-latin.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/48-spacing.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/49-sansserif.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/50-user.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/51-local.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/60-generic.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/60-latin.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/65-fonts-persian.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/65-khmer.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/65-nonlatin.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/69-unifont.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/70-force-bitmaps.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/70-no-bitmaps-and-emoji.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/70-no-bitmaps-except-emoji.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/70-no-bitmaps.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/70-yes-bitmaps.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/80-delicious.conf	
+f	0644	rootfs/usr/share/fontconfig/conf.avail/90-synthetic.conf	
+d	0755	rootfs/usr/share/fonts	
+d	0755	rootfs/usr/share/fonts/truetype	
+d	0755	rootfs/usr/share/fonts/truetype/dejavu	
+f	0644	rootfs/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf	
+f	0644	rootfs/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf	
+f	0644	rootfs/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf	
+f	0644	rootfs/usr/share/fonts/truetype/dejavu/DejaVuSansMono-BoldOblique.ttf	
+f	0644	rootfs/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Oblique.ttf	
+f	0644	rootfs/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf	
+f	0644	rootfs/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf	
+f	0644	rootfs/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf	
+d	0755	rootfs/var	
+d	0755	rootfs/var/cache	
+d	0755	rootfs/var/cache/fontconfig	
+f	0600	rootfs/var/cache/fontconfig/3830d5c3ddfd5cd38a049b759396e72e-le64.cache-9	
+f	0600	rootfs/var/cache/fontconfig/7ef2298fde41cc6eeb7af42e48b7d293-le64.cache-9	
+f	0600	rootfs/var/cache/fontconfig/CACHEDIR.TAG	
+f	0600	rootfs/var/cache/fontconfig/d589a48862398ed80a3d6066f4f56f4c-le64.cache-9	
+d	0755	rootfs/var/cache/ldconfig	
+d	0755	rootfs/var/lib	
+d	0755	rootfs/var/lib/misc	
+f	0644	rootfs/var/lib/shells.state	
+d	0755	rootfs/var/local	
+l	-	rootfs/var/lock	/run/lock
+d	0755	rootfs/var/mail	
+d	0755	rootfs/var/opt	
+l	-	rootfs/var/run	/run
+d	0755	rootfs/var/spool	
+l	-	rootfs/var/spool/mail	../mail
+d	0755	rootfs/var/tmp	

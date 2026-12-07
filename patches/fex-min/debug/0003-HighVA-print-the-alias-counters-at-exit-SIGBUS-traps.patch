@@ -1,0 +1,77 @@
+From 06090ff78635bcc999f7a92eacec4c8d9b0c6bf9 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Tue, 24 Nov 2026 18:51:12 +0530
+Subject: [PATCH 3/3] HighVA: print the alias counters at exit, SIGBUS traps
+ counted separately
+
+Debug only (FEX_HIGHVADEBUG). The PrintStats calls of 35660b5c2 and 37d9d386f.
+---
+ Source/Tools/LinuxEmulation/LinuxSyscalls/HighVAAlias.cpp | 8 ++++++--
+ .../LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp      | 3 +++
+ 2 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/HighVAAlias.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/HighVAAlias.cpp
+index 700771756..09238cca3 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/HighVAAlias.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/HighVAAlias.cpp
+@@ -54,6 +54,7 @@ namespace {
+   std::atomic<uint32_t> Lock {0};
+ 
+   std::atomic<uint64_t> StatTraps {0};
++  std::atomic<uint64_t> StatBusTraps {0};
+   std::atomic<uint64_t> StatEmulated {0};
+   std::atomic<uint64_t> StatDenied {0};
+   std::atomic<uint64_t> StatCodeReads {0};
+@@ -1077,6 +1078,9 @@ bool TryHandleFault(FEXCore::Core::InternalThreadState* Thread, int Signal, void
+     return false;
+   }
+   StatTraps.fetch_add(1, std::memory_order_relaxed);
++  if (Signal == SIGBUS) {
++    StatBusTraps.fetch_add(1, std::memory_order_relaxed);
++  }
+ 
+   const uint64_t PC = ArchHelpers::Context::GetPc(UContext);
+   bool Live;
+@@ -1360,9 +1364,9 @@ void PrintStats() {
+   }
+   char Msg[320];
+   snprintf(Msg, sizeof(Msg),
+-           "FEX highva: pid %d traps %lu emulated %lu denied %lu code-reads %lu syscalls-translated %lu syscalls-efault %lu maps %lu "
++           "FEX highva: pid %d traps %lu (sigbus %lu) emulated %lu denied %lu code-reads %lu syscalls-translated %lu syscalls-efault %lu maps %lu "
+            "live-pages %u\n",
+-           static_cast<int>(::getpid()), StatTraps.load(), StatEmulated.load(), StatDenied.load(), StatCodeReads.load(),
++           static_cast<int>(::getpid()), StatTraps.load(), StatBusTraps.load(), StatEmulated.load(), StatDenied.load(), StatCodeReads.load(),
+            StatSyscalls.load(), StatSyscallEFault.load(), StatMaps.load(), LivePages.load());
+   RawLog(Msg);
+ }
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp
+index 7b281d76e..a2d19c9dd 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp
+@@ -9,6 +9,7 @@ $end_info$
+ 
+ #include "LinuxSyscalls/GuestMaps.h"
+ #include "LinuxSyscalls/SignalDelegator.h"
++#include "LinuxSyscalls/HighVAAlias.h"
+ #include "LinuxSyscalls/SignalTrace.h"
+ #include "LinuxSyscalls/Syscalls.h"
+ #include "LinuxSyscalls/Syscalls/Thread.h"
+@@ -487,6 +488,7 @@ void RegisterThread(FEX::HLE::SyscallHandler* Handler) {
+       // Delegate final deletion and cleanup to the pthreads Thread management.
+       FEX::LinuxEmulation::Threads::LongjumpDeallocateAndExit(ThreadObject, status);
+     } else {
++      FEX::HLE::HighVA::PrintStats();
+       FEX::HLE::_SyscallHandler->TM.DestroyThread(ThreadObject, true);
+       FEX::LinuxEmulation::Threads::DeallocateStackObjectAndExit(nullptr, status);
+     }
+@@ -621,6 +623,7 @@ void RegisterThread(FEX::HLE::SyscallHandler* Handler) {
+     FEX::HLE::_SyscallHandler->GetSignalDelegator()->SaveTelemetry();
+     FEX::HLE::_SyscallHandler->TM.CleanupForExit();
+     FEX::HLE::SigTrace::CleanupForExit();
++    FEX::HLE::HighVA::PrintStats();
+     FEX::HLE::GuestMaps::CleanupForExit();
+ 
+     syscall(SYSCALL_DEF(exit_group), status);
+-- 
+2.43.0
+

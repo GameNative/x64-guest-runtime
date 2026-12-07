@@ -1,0 +1,9 @@
+*.exe
+*.so
+*.dll
+*.bin
+*.apk
+*.tar*
+*.log
+.DS_Store
+build-runtime/

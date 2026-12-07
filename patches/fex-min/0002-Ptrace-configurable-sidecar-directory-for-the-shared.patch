@@ -1,0 +1,331 @@
+From 21720cab02828d4ea68c9d045f532a21c5a55dd5 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Mon, 23 Nov 2026 08:53:08 +0530
+Subject: [PATCH 02/14] Ptrace: configurable sidecar directory for the shared
+ state file
+
+Android has no /dev/shm or /tmp, so a PTRACE_TRACEME child's state file
+could not be created and its tracer could not reach the tracee before its
+exec. FEX_SIDECARDIR names the directory; otherwise the first usable of
+/dev/shm, FEXServer's temp folder and <data dir>/Sidecar.
+
+From ad628a18e.
+---
+ .../Source/Interface/Config/Config.json.in    |  10 ++
+ Source/Tools/LinuxEmulation/CMakeLists.txt    |   1 +
+ .../LinuxSyscalls/PtraceEmu.cpp               |  25 +--
+ .../LinuxEmulation/LinuxSyscalls/Sidecar.cpp  | 169 ++++++++++++++++++
+ .../LinuxEmulation/LinuxSyscalls/Sidecar.h    |  35 ++++
+ 5 files changed, 224 insertions(+), 16 deletions(-)
+ create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/Sidecar.cpp
+ create mode 100644 Source/Tools/LinuxEmulation/LinuxSyscalls/Sidecar.h
+
+diff --git a/FEXCore/Source/Interface/Config/Config.json.in b/FEXCore/Source/Interface/Config/Config.json.in
+index cb76f1ef7..65476e25e 100644
+--- a/FEXCore/Source/Interface/Config/Config.json.in
++++ b/FEXCore/Source/Interface/Config/Config.json.in
+@@ -790,6 +790,16 @@
+           "Override for a FEXServer socket path. Only useful for chroots."
+         ]
+       },
++      "SidecarDir": {
++        "Type": "str",
++        "Default": "",
++        "AffectsCodeGen": "false",
++        "Desc": [
++          "Directory for the small per-process files FEX processes share with each other (fex-ptrace-state-<pid>, ...).",
++          "Tracer and tracee must resolve the same directory. Created with mode 0700 if missing.",
++          "Empty: the first usable of /dev/shm, $XDG_RUNTIME_DIR/$TMPDIR/$TMP/$TEMP/$TEMPDIR (else /tmp) and <FEX data directory>/Sidecar."
++        ]
++      },
+       "NeedsSeccomp": {
+         "Type": "bool",
+         "Default": "false",
+diff --git a/Source/Tools/LinuxEmulation/CMakeLists.txt b/Source/Tools/LinuxEmulation/CMakeLists.txt
+index 3eab52f9f..33a6e54db 100644
+--- a/Source/Tools/LinuxEmulation/CMakeLists.txt
++++ b/Source/Tools/LinuxEmulation/CMakeLists.txt
+@@ -12,6 +12,7 @@ add_library(LinuxEmulation STATIC
+   LinuxSyscalls/FileManagement.cpp
+   LinuxSyscalls/PtraceEmu.cpp
+   LinuxSyscalls/SamplingProfiler.cpp
++  LinuxSyscalls/Sidecar.cpp
+   LinuxSyscalls/SignalTrace.cpp
+   LinuxSyscalls/LinuxAllocator.cpp
+   LinuxSyscalls/Seccomp/SeccompEmulator.cpp
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
+index 99b4e4b1d..3afed76a6 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/PtraceEmu.cpp
+@@ -7,6 +7,7 @@ $end_info$
+ */
+ 
+ #include "LinuxSyscalls/PtraceEmu.h"
++#include "LinuxSyscalls/Sidecar.h"
+ #include "LinuxSyscalls/Syscalls.h"
+ 
+ #include <FEXCore/Core/CoreState.h>
+@@ -134,28 +135,20 @@ namespace {
+   } Previous;
+ 
+   // ---------------------------------------------------------------------------------------------
+-  // Backing file of the shared state page of a PTRACE_TRACEME child. /dev/shm is tried first, /tmp is the fallback.
++  // Backing file of the shared state page of a PTRACE_TRACEME child, in the sidecar directory (Sidecar.h) that tracer
++  // and tracee both resolve.
+   // ---------------------------------------------------------------------------------------------
+-  constexpr const char* SidecarDirs[] = {"/dev/shm", "/tmp"};
+-
+-  std::string SidecarPath(const char* Dir, const char* Kind, pid_t Pid) {
+-    return std::string(Dir) + "/fex-ptrace-" + Kind + "-" + std::to_string(Pid);
++  std::string SidecarName(const char* Kind, pid_t Pid) {
++    return std::string("fex-ptrace-") + Kind + "-" + std::to_string(Pid);
+   }
+ 
+   int OpenSidecar(const char* Kind, pid_t Pid, int Flags) {
+-    for (const char* Dir : SidecarDirs) {
+-      const int fd = ::open(SidecarPath(Dir, Kind, Pid).c_str(), Flags | O_CLOEXEC, 0600);
+-      if (fd >= 0) {
+-        return fd;
+-      }
+-    }
+-    return -1;
++    const std::string Name = SidecarName(Kind, Pid);
++    return (Flags & O_CREAT) ? Sidecar::Create(Name) : Sidecar::Open(Name, Flags);
+   }
+ 
+   void RemoveSidecar(const char* Kind, pid_t Pid) {
+-    for (const char* Dir : SidecarDirs) {
+-      ::unlink(SidecarPath(Dir, Kind, Pid).c_str());
+-    }
++    Sidecar::Remove(SidecarName(Kind, Pid));
+   }
+ 
+   bool IsMainThread() {
+@@ -296,7 +289,7 @@ namespace {
+     if (Current != &StaticState) {
+       return;
+     }
+-    const int fd = OpenSidecar("state", ::getpid(), O_RDWR | O_CREAT | O_TRUNC);
++    const int fd = OpenSidecar("state", ::getpid(), O_RDWR | O_CREAT);
+     if (fd < 0) {
+       return;
+     }
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Sidecar.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Sidecar.cpp
+new file mode 100644
+index 000000000..2072a207a
+--- /dev/null
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Sidecar.cpp
+@@ -0,0 +1,169 @@
++// SPDX-License-Identifier: MIT
++/*
++$info$
++tags: LinuxSyscalls|Sidecar
++desc: Directory for the small per-process files FEX processes share with each other
++$end_info$
++*/
++
++#include "LinuxSyscalls/Sidecar.h"
++
++#include "Common/FEXServerClient.h"
++
++#include <FEXCore/Config/Config.h>
++#include <FEXCore/Utils/LogManager.h>
++
++#include <cerrno>
++#include <csignal>
++#include <cstring>
++#include <cstdlib>
++#include <dirent.h>
++#include <fcntl.h>
++#include <mutex>
++#include <sys/stat.h>
++#include <unistd.h>
++
++namespace FEX::HLE::Sidecar {
++namespace {
++  bool IsUsableDir(const std::string& Dir) {
++    struct stat St {};
++    return !Dir.empty() && ::stat(Dir.c_str(), &St) == 0 && S_ISDIR(St.st_mode) && ::access(Dir.c_str(), W_OK | X_OK) == 0;
++  }
++
++  // mkdir -p, each missing component with mode 0700.
++  bool MakeDirs(const std::string& Dir) {
++    for (size_t Pos = 1; Pos <= Dir.size(); ++Pos) {
++      if (Pos != Dir.size() && Dir[Pos] != '/') {
++        continue;
++      }
++      const std::string Part = Dir.substr(0, Pos);
++      if (::mkdir(Part.c_str(), 0700) != 0 && errno != EEXIST) {
++        return false;
++      }
++    }
++    return IsUsableDir(Dir);
++  }
++
++  std::string StripTrailingSlashes(std::string Dir) {
++    while (Dir.size() > 1 && Dir.back() == '/') {
++      Dir.pop_back();
++    }
++    return Dir;
++  }
++
++  std::string Resolve() {
++    FEX_CONFIG_OPT(SidecarDirOpt, SIDECARDIR);
++    const std::string Configured = StripTrailingSlashes(std::string(SidecarDirOpt().c_str()));
++    if (!Configured.empty()) {
++      // An explicit directory is used or nothing is: silently using another one would split tracer and tracee.
++      if (Configured[0] == '/' && (IsUsableDir(Configured) || MakeDirs(Configured))) {
++        return Configured;
++      }
++      LogMan::Msg::EFmt("SidecarDir '{}' is not a writable directory (absolute path required)", Configured);
++      return {};
++    }
++
++    if (IsUsableDir("/dev/shm")) {
++      return "/dev/shm";
++    }
++    // $XDG_RUNTIME_DIR, $TMPDIR, ... as FEXServer uses them, else /tmp.
++    const std::string Temp = StripTrailingSlashes(std::string(FEXServerClient::GetTempFolder().c_str()));
++    if (IsUsableDir(Temp)) {
++      return Temp;
++    }
++    if (Temp != "/tmp" && IsUsableDir("/tmp")) {
++      return "/tmp";
++    }
++    const std::string Data = StripTrailingSlashes(std::string(FEXCore::Config::GetDataDirectory().c_str()));
++    if (!Data.empty() && Data[0] == '/') {
++      const std::string Own = Data + "/Sidecar";
++      if (IsUsableDir(Own) || MakeDirs(Own)) {
++        return Own;
++      }
++    }
++    return {};
++  }
++
++  // Files are named fex-<what>-<pid>. Removes this user's files whose process is gone (crashed or killed before it could
++  // clean up). A live process of another user answers EPERM and keeps its file.
++  void ReapStale(const std::string& Dir) {
++    DIR* D = ::opendir(Dir.c_str());
++    if (!D) {
++      return;
++    }
++    const int DirFD = ::dirfd(D);
++    const uid_t Uid = ::geteuid();
++    while (const dirent* E = ::readdir(D)) {
++      const char* Name = E->d_name;
++      if (strncmp(Name, "fex-", 4) != 0) {
++        continue;
++      }
++      const char* Dash = strrchr(Name, '-');
++      if (!Dash || Dash[1] == 0) {
++        continue;
++      }
++      char* End = nullptr;
++      const long Pid = strtol(Dash + 1, &End, 10);
++      if (*End != 0 || Pid <= 0) {
++        continue;
++      }
++      struct stat St {};
++      if (::fstatat(DirFD, Name, &St, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(St.st_mode) || St.st_uid != Uid) {
++        continue;
++      }
++      if (::kill(static_cast<pid_t>(Pid), 0) == -1 && errno == ESRCH) {
++        ::unlinkat(DirFD, Name, 0);
++      }
++    }
++    ::closedir(D);
++  }
++} // namespace
++
++const std::string& Directory() {
++  static const std::string Dir = Resolve();
++  return Dir;
++}
++
++std::string Path(const std::string& Name) {
++  const auto& Dir = Directory();
++  return Dir.empty() ? std::string() : Dir + "/" + Name;
++}
++
++int Create(const std::string& Name) {
++  const std::string P = Path(Name);
++  if (P.empty()) {
++    return -1;
++  }
++  static std::once_flag Reaped;
++  std::call_once(Reaped, [] { ReapStale(Directory()); });
++
++  ::unlink(P.c_str());
++  return ::open(P.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
++}
++
++int Open(const std::string& Name, int Flags) {
++  const std::string P = Path(Name);
++  if (P.empty()) {
++    return -1;
++  }
++  const int FD = ::open(P.c_str(), (Flags & ~(O_CREAT | O_EXCL | O_TRUNC)) | O_NOFOLLOW | O_CLOEXEC);
++  if (FD < 0) {
++    return -1;
++  }
++  struct stat St {};
++  if (::fstat(FD, &St) != 0 || !S_ISREG(St.st_mode) || St.st_uid != ::geteuid()) {
++    ::close(FD);
++    errno = EACCES;
++    return -1;
++  }
++  return FD;
++}
++
++void Remove(const std::string& Name) {
++  const std::string P = Path(Name);
++  if (!P.empty()) {
++    ::unlink(P.c_str());
++  }
++}
++
++} // namespace FEX::HLE::Sidecar
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Sidecar.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/Sidecar.h
+new file mode 100644
+index 000000000..fcf537de9
+--- /dev/null
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Sidecar.h
+@@ -0,0 +1,35 @@
++// SPDX-License-Identifier: MIT
++/*
++$info$
++tags: LinuxSyscalls|Sidecar
++desc: Directory for the small per-process files FEX processes share with each other
++$end_info$
++*/
++#pragma once
++
++#include <string>
++
++namespace FEX::HLE::Sidecar {
++
++/**
++ * The directory every FEX process resolves the same way (given the same environment and configuration):
++ *  1. the SidecarDir option (FEX_SIDECARDIR), created with mode 0700 if missing;
++ *  2. otherwise the first usable of /dev/shm, the temporary directory FEXServer uses ($XDG_RUNTIME_DIR, $TMPDIR, $TMP,
++ *     $TEMP, $TEMPDIR, else /tmp) and <FEX data directory>/Sidecar (created with mode 0700).
++ * Empty if none of them is a writable directory.
++ */
++const std::string& Directory();
++
++/// Directory() + "/" + Name, or empty if there is no directory.
++std::string Path(const std::string& Name);
++
++/// Creates Name afresh: a stale file of that name is removed first, then the file is created O_EXCL|O_NOFOLLOW, mode
++/// 0600. The first call in a process also removes this user's files of processes that no longer exist. -1 on failure.
++int Create(const std::string& Name);
++
++/// Opens an existing Name (O_NOFOLLOW). Refused unless it is a regular file owned by this user. -1 on failure.
++int Open(const std::string& Name, int Flags);
++
++void Remove(const std::string& Name);
++
++} // namespace FEX::HLE::Sidecar
+-- 
+2.43.0
+

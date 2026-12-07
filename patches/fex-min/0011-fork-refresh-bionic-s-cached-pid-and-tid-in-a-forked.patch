@@ -1,0 +1,55 @@
+From 5b6f6ed7907adaed5572e6d9505cec9bfa7a0f78 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Tue, 24 Nov 2026 13:27:48 +0530
+Subject: [PATCH 11/14] fork: refresh bionic's cached pid and tid in a forked
+ guest
+
+bionic refreshes its cached pid/tid only in its own fork() and clone();
+after FEX's raw clone the child published maps and status under the
+parent's pid and ptrace saw the wrong process. Use fork() for a plain
+fork and clone() without a function otherwise; clone3-only arguments keep
+the raw call.
+
+From ee4b7f8bb and 3cebc13ab.
+---
+ Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp |  2 ++
+ .../LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp   | 10 ++++++++++
+ 2 files changed, 12 insertions(+)
+
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+index 21fef99e1..5d2b321b1 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+@@ -660,6 +660,8 @@ static uint64_t Clone3Handler(FEXCore::Core::CpuStateFrame* Frame, FEX::HLE::clo
+ 
+   // Create a copy of the parent frame
+   memcpy(&Data->Data.NewFrame, Frame, sizeof(FEXCore::Core::CpuStateFrame));
++  // On bionic the child keeps the parent's cached pid and tid (only bionic's fork() and clone() refresh them). This path
++  // only takes clone3-only arguments (set_tid, a cgroup, new namespaces), which nothing run here uses so far.
+   uint64_t Result = ::syscall(SYSCALL_DEF(clone3), &HostArgs, sizeof(HostArgs));
+ 
+   // Only parent will get here
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp
+index 7bc029528..7b281d76e 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Thread.cpp
+@@ -263,6 +263,16 @@ uint64_t HandleNewClone(FEX::HLE::ThreadStateObject* Thread, FEXCore::Context::C
+ }
+ 
+ static int CloneFork(uint32_t flags, uint64_t exit_signal) {
++#ifdef __BIONIC__
++  // bionic caches the pid and tid in its thread structure and refreshes them only in its own fork() and clone(): after a
++  // raw clone the child's getpid()/gettid() would return the parent's. Use fork() for the plain case (it also takes
++  // malloc's locks around the fork) and clone() without a function for a fork with CLONE_FS/CLONE_FILES or another exit
++  // signal.
++  if (!(flags & (CLONE_FS | CLONE_FILES)) && exit_signal == SIGCHLD) {
++    return ::fork();
++  }
++  return ::clone(nullptr, nullptr, (flags & (CLONE_FS | CLONE_FILES)) | exit_signal, nullptr);
++#endif
+   return ::syscall(SYSCALL_DEF(clone), (flags & (CLONE_FS | CLONE_FILES)) | exit_signal, nullptr, nullptr, nullptr, nullptr);
+ }
+ 
+-- 
+2.43.0
+

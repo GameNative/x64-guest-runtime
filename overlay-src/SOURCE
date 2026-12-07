@@ -1,0 +1,10 @@
+Copies of the app repository's files (github.com/utkarshdalal/GameNative), directory app/src/main/cpp/gnoverlay/,
+at master commit 31110a17656f3f33a555bf323438252d45003461 (last change 34f3bddd1).
+Files: gnoverlay_core.c, gnoverlay_core.h, gnoverlay_hooks.c, README.md (unchanged copies).
+Refresh this copy when the app source changes.
+
+Built for x86-64 glibc by scripts/build-runtime-archive.sh (step rootfs), with Debian trixie gcc-14 14.2.0-19:
+  gcc-14 -std=gnu11 -O2 -fPIC -shared -fvisibility=hidden -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -Wall -Wextra
+         -Wl,--no-undefined -o libgnoverlay.so gnoverlay_core.c gnoverlay_hooks.c -ldl
+  strip --strip-unneeded libgnoverlay.so
+These are the flags of the app's bionic build.sh without the Android-only parts (-llog, 16 KB pages).

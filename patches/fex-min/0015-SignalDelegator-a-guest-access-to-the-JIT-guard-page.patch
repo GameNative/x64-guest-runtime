@@ -1,0 +1,38 @@
+From 26fd34764519056ccf012fb27a0536eec79e3329 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Mon, 30 Nov 2026 18:04:55 +0530
+Subject: [PATCH] SignalDelegator: a guest access to the JIT guard page is a
+ guest fault
+
+A fault on the guard page behind the temporary code buffer was always taken as the code emitter running out of space, and execution restarted in the emitter. A guest that reads or writes that address from translated code got the same treatment and continued in a stale emitter frame. The restart now happens only when the fault does not come from translated code or the dispatcher; otherwise the fault is delivered to the guest.
+---
+ .../LinuxSyscalls/SignalDelegator.cpp               | 13 +++++++++----
+ 1 file changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
+index 9d5041c44..31dac7904 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SignalDelegator.cpp
+@@ -713,10 +713,15 @@ bool SignalDelegator::HandleFrontendSIGSEGV(FEXCore::Core::InternalThreadState*
+   if (Signal == SIGSEGV && SigInfo.si_code == SEGV_ACCERR && Thread->JITGuardPage &&
+       SigInfo.si_addr >= reinterpret_cast<void*>(Thread->JITGuardPage) &&
+       SigInfo.si_addr < reinterpret_cast<void*>(Thread->JITGuardPage + FEXCore::Utils::FEX_PAGE_SIZE)) {
+-    FEXCore::UncheckedLongJump::ManuallyLoadJumpBuf(Thread->RestartJump, Thread->JITGuardOverflowArgument,
+-                                                    ArchHelpers::Context::GetArmGPRs(UContext), ArchHelpers::Context::GetArmFPRs(UContext),
+-                                                    ArchHelpers::Context::GetArmPc(UContext));
+-    return true;
++    // Only the code emitter runs off the end of the temporary code buffer. A fault from translated code or from the
++    // dispatcher is the guest accessing this address, and the guest gets it like any other fault.
++    const uint64_t PC = ArchHelpers::Context::GetPc(UContext);
++    if (!CTX->IsAddressInCodeBuffer(Thread, PC) && !IsAddressInDispatcher(PC)) {
++      FEXCore::UncheckedLongJump::ManuallyLoadJumpBuf(Thread->RestartJump, Thread->JITGuardOverflowArgument,
++                                                      ArchHelpers::Context::GetArmGPRs(UContext), ArchHelpers::Context::GetArmFPRs(UContext),
++                                                      ArchHelpers::Context::GetArmPc(UContext));
++      return true;
++    }
+   }
+ #endif
+ 
+-- 
+2.43.0
+

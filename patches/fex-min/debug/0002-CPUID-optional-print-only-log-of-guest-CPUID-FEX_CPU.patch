@@ -1,0 +1,430 @@
+From db41912b5c8b6ae26ced8c19041d92a7007e4283 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Tue, 24 Nov 2026 18:51:12 +0530
+Subject: [PATCH 2/3] CPUID: optional print-only log of guest CPUID
+ (FEX_CPUIDLOG)
+
+Debug only. From 3a1b02a11 (with its cpuid-log test).
+---
+ FEXCore/Source/Interface/Core/CPUID.cpp       |  62 ++++++
+ FEXCore/Source/Interface/Core/CPUID.h         |  10 +
+ .../Source/Interface/Core/JIT/BranchOps.cpp   |   8 +-
+ FEXCore/Source/Interface/Core/JIT/JIT.cpp     |   4 +
+ .../Interface/Core/OpcodeDispatcher.cpp       |   6 +
+ .../IR/Passes/RegisterAllocationPass.cpp      |   3 +-
+ eac-tests/cpuid-log/build.sh                  |  15 ++
+ eac-tests/cpuid-log/cpuid_log_test.c          | 183 ++++++++++++++++++
+ eac-tests/run-all.sh                          |   1 +
+ 9 files changed, 289 insertions(+), 3 deletions(-)
+ create mode 100755 eac-tests/cpuid-log/build.sh
+ create mode 100644 eac-tests/cpuid-log/cpuid_log_test.c
+
+diff --git a/FEXCore/Source/Interface/Core/CPUID.cpp b/FEXCore/Source/Interface/Core/CPUID.cpp
+index 5b4e6b083..7c51f4161 100644
+--- a/FEXCore/Source/Interface/Core/CPUID.cpp
++++ b/FEXCore/Source/Interface/Core/CPUID.cpp
+@@ -11,7 +11,9 @@ $end_info$
+ #include "Interface/Core/CPUID.h"
+ 
+ #include <FEXCore/Config/Config.h>
++#include <FEXCore/Core/CoreState.h>
+ #include <FEXCore/Core/CPUID.h>
++#include <FEXCore/Debug/InternalThreadState.h>
+ #include <FEXCore/Core/HostFeatures.h>
+ #include <FEXCore/Utils/FileLoading.h>
+ #include <FEXCore/Utils/MathUtils.h>
+@@ -20,7 +22,15 @@ $end_info$
+ 
+ #include "git_version.h"
+ 
++#include <algorithm>
++#include <atomic>
++#include <cinttypes>
++#include <climits>
++#include <cstdio>
++#include <cstdlib>
+ #include <cstring>
++#include <fcntl.h>
++#include <unistd.h>
+ 
+ namespace FEXCore {
+ namespace ProductNames {
+@@ -1386,6 +1396,58 @@ FEXCore::CPUID::XCRResults CPUIDEmu::XCRFunction_0h() const {
+   return Res;
+ }
+ 
++namespace {
++  const char* CPUIDLogDir() {
++    static const char* Dir = [] {
++      const char* D = getenv("FEX_CPUIDLOG");
++      return (D && *D) ? D : nullptr;
++    }();
++    return Dir;
++  }
++
++  // One file per process, reopened after a fork; moved to a high fd number like the syscall log's.
++  int CPUIDLogFD() {
++    static std::atomic<int> FD {-1};
++    static std::atomic<pid_t> FDPid {0};
++    const pid_t Pid = ::getpid();
++    if (FDPid.load(std::memory_order_acquire) != Pid) {
++      char Path[PATH_MAX];
++      snprintf(Path, sizeof(Path), "%s/cpuid.%d", CPUIDLogDir(), Pid);
++      int New = ::open(Path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
++      if (New >= 0) {
++        const int High = ::fcntl(New, F_DUPFD_CLOEXEC, 900);
++        if (High >= 0) {
++          ::close(New);
++          New = High;
++        }
++      }
++      FD.store(New, std::memory_order_release);
++      FDPid.store(Pid, std::memory_order_release);
++    }
++    return FD.load(std::memory_order_acquire);
++  }
++} // namespace
++
++bool CPUIDEmu::LogEnabled() {
++  return CPUIDLogDir() != nullptr;
++}
++
++FEXCore::CPUID::FunctionResults CPUIDEmu::RunFunctionLogged(FEXCore::Core::CpuStateFrame* Frame, uint32_t Function, uint32_t Leaf) {
++  const auto* Ctx = static_cast<const FEXCore::Context::ContextImpl*>(Frame->Thread->CTX);
++  const auto Res = Ctx->CPUID.RunFunction(Function, Leaf);
++  const int FD = CPUIDLogFD();
++  if (FD >= 0) {
++    // The dispatcher stores the RIP of the CPUID instruction into the frame before the call while the log is on.
++    char Line[160];
++    const int Len = snprintf(Line, sizeof(Line), "%d %#" PRIx64 " %#x %#x = %#x %#x %#x %#x\n", static_cast<int>(::gettid()),
++                             Frame->State.rip, Function, Leaf, Res.eax, Res.ebx, Res.ecx, Res.edx);
++    if (Len > 0) {
++      [[maybe_unused]] auto Written = ::write(FD, Line, std::min<size_t>(Len, sizeof(Line) - 1));
++    }
++  }
++  return Res;
++}
++
+ CPUIDEmu::CPUIDEmu(const FEXCore::Context::ContextImpl* ctx)
+   : CTX {ctx}
+   , SupportsCPUIndexInTPIDRRO {CTX->HostFeatures.SupportsCPUIndexInTPIDRRO != 0}
+diff --git a/FEXCore/Source/Interface/Core/CPUID.h b/FEXCore/Source/Interface/Core/CPUID.h
+index 688eb9429..b4604ed6c 100644
+--- a/FEXCore/Source/Interface/Core/CPUID.h
++++ b/FEXCore/Source/Interface/Core/CPUID.h
+@@ -13,6 +13,9 @@ namespace FEXCore {
+ namespace Context {
+   class ContextImpl;
+ }
++namespace Core {
++  struct CpuStateFrame;
++}
+ 
+ uint64_t GetCycleCounterFrequency();
+ 
+@@ -57,6 +60,13 @@ public:
+     return Function_Reserved(Leaf);
+   }
+ 
++  // FEX_CPUIDLOG=<dir>: print-only log of every guest CPUID instruction to <dir>/cpuid.<pid>, one line per execution:
++  // thread id, guest RIP of the instruction, the function (EAX) and subleaf (ECX) it requested, and the EAX, EBX, ECX
++  // and EDX it got. The values are RunFunction's own; nothing about the result changes. Off unless the variable is set.
++  static bool LogEnabled();
++  // Called by the JIT instead of RunFunction while the log is on, with the calling thread's frame.
++  static FEXCore::CPUID::FunctionResults RunFunctionLogged(FEXCore::Core::CpuStateFrame* Frame, uint32_t Function, uint32_t Leaf);
++
+   FEXCore::CPUID::FunctionResults RunFunctionName(uint32_t Function, uint32_t Leaf, uint32_t CPU) const {
+     if (Function == 0x8000'0002U) {
+       return Function_8000_0002h(Leaf, CPU % PerCPUData.size());
+diff --git a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+index c418630a8..37eaead09 100644
+--- a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+@@ -422,10 +422,14 @@ DEF_OP(CPUID) {
+   PushDynamicRegs(TMP4);
+   SpillStaticRegs(TMP4);
+ 
+-  // x0 = CPUID Handler
++  // x0 = CPUID Handler (the thread's frame for the FEX_CPUIDLOG handler)
+   // x1 = CPUID Function
+   // x2 = CPUID Leaf
+-  ldr(ARMEmitter::XReg::x0, STATE, offsetof(FEXCore::Core::CpuStateFrame, Pointers.CPUIDObj));
++  if (CPUIDEmu::LogEnabled()) {
++    mov(ARMEmitter::Size::i64Bit, ARMEmitter::Reg::r0, STATE.R());
++  } else {
++    ldr(ARMEmitter::XReg::x0, STATE, offsetof(FEXCore::Core::CpuStateFrame, Pointers.CPUIDObj));
++  }
+   ldr(ARMEmitter::XReg::x3, STATE, offsetof(FEXCore::Core::CpuStateFrame, Pointers.CPUIDFunction));
+ 
+   if (!TMP_ABIARGS) {
+diff --git a/FEXCore/Source/Interface/Core/JIT/JIT.cpp b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+index 459b0a6ce..88fd8faa1 100644
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -658,6 +658,10 @@ Arm64JITCore::Arm64JITCore(FEXCore::Context::ContextImpl* ctx, FEXCore::Core::In
+     {
+       FEXCore::Utils::MemberFunctionToPointerCast PMF(&FEXCore::CPUIDEmu::RunFunction);
+       Ptrs.CPUIDFunction = PMF.GetConvertedPointer();
++      if (FEXCore::CPUIDEmu::LogEnabled()) {
++        // Same arguments and result registers; the first argument is the thread's frame instead of CPUIDObj.
++        Ptrs.CPUIDFunction = reinterpret_cast<uint64_t>(&FEXCore::CPUIDEmu::RunFunctionLogged);
++      }
+     }
+ 
+     {
+diff --git a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+index e43b67d12..6d26b61eb 100644
+--- a/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/OpcodeDispatcher.cpp
+@@ -1467,6 +1467,12 @@ void OpDispatchBuilder::CPUIDOp(OpcodeArgs) {
+     StartNewBlock();
+   }
+ 
++  // FEX_CPUIDLOG: give the logging handler the RIP of this CPUID instruction. Only the context copy of RIP is written,
++  // which the block exit overwrites as usual; the guest's registers are unchanged.
++  if (CPUIDEmu::LogEnabled()) {
++    _StoreContextGPR(GetGPROpSize(), GetRelocatedPC(Op, -Op->InstSize), offsetof(FEXCore::Core::CPUState, rip));
++  }
++
+   Ref RAX = _AllocateGPR(false);
+   Ref RBX = _AllocateGPR(false);
+   Ref RCX = _AllocateGPR(false);
+diff --git a/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp b/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp
+index c47998aec..9ee3523ee 100644
+--- a/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp
++++ b/FEXCore/Source/Interface/IR/Passes/RegisterAllocationPass.cpp
+@@ -535,7 +535,8 @@ bool ConstrainedRAPass::TryPostRAMerge(Ref LastNode, Ref CodeNode, IROp_Header*
+     auto Op = IROp->CW<IR::IROp_CPUID>();
+ 
+     const auto SupportsConstant = CPUID->DoesFunctionReportConstantData(ConstantFunction);
+-    if (SupportsConstant.SupportsConstantFunction == CPUIDEmu::SupportsConstant::CONSTANT &&
++    // With FEX_CPUIDLOG on every CPUID goes through the logging handler, so nothing is folded (same values either way).
++    if (!CPUIDEmu::LogEnabled() && SupportsConstant.SupportsConstantFunction == CPUIDEmu::SupportsConstant::CONSTANT &&
+         SupportsConstant.NeedsLeaf != CPUIDEmu::NeedsLeafConstant::NEEDSLEAFCONSTANT) {
+       const auto Result = CPUID->RunFunction(ConstantFunction, 0 /* leaf */);
+ 
+diff --git a/eac-tests/cpuid-log/build.sh b/eac-tests/cpuid-log/build.sh
+new file mode 100755
+index 000000000..450aeb0b0
+--- /dev/null
++++ b/eac-tests/cpuid-log/build.sh
+@@ -0,0 +1,15 @@
++#!/bin/sh
++# Builds the freestanding static test binary (x86-64 only: it executes CPUID).
++#   ./build.sh [clang] [output]     run it under FEX, and unchanged on x86-64 Linux
++set -e
++CC=${1:-clang}; OUT=${2:-cpuid_log_test}
++HERE=$(cd "$(dirname "$0")" && pwd)
++CFLAGS="--target=x86_64-linux-gnu -O1 -g0 -ffreestanding -fno-stack-protector -fno-builtin -fno-pic -fno-pie -fno-asynchronous-unwind-tables -Wall"
++$CC $CFLAGS -c -o "$OUT.o" "$HERE/cpuid_log_test.c"
++if $CC --target=x86_64-linux-gnu -nostdlib -static -fuse-ld=lld -Wl,-e,_start -Wl,-z,norelro -Wl,--build-id=none -o "$OUT" "$OUT.o" 2>/dev/null; then
++  :
++else
++  python3 "$HERE/../tools/static-link.py" "$OUT.o" "$OUT"
++fi
++rm -f "$OUT.o"
++echo "built $OUT"
+diff --git a/eac-tests/cpuid-log/cpuid_log_test.c b/eac-tests/cpuid-log/cpuid_log_test.c
+new file mode 100644
+index 000000000..fc4dbc5fa
+--- /dev/null
++++ b/eac-tests/cpuid-log/cpuid_log_test.c
+@@ -0,0 +1,183 @@
++// SPDX-License-Identifier: MIT
++//
++// Regression test for FEX_CPUIDLOG, the print-only log of guest CPUID instructions.
++//
++// The log must not change what CPUID returns, and each line must name the thread, the guest RIP of the CPUID
++// instruction, the function and subleaf requested and the four values the guest received.
++//
++// The binary first runs with the log off and executes CPUID at five fixed sites, then re-execs itself with
++// FEX_CPUIDLOG=<dir> ($TMPDIR, else /tmp) and the first run's results on its command line. The second run executes the
++// same sites and checks (1) every result that does not depend on the current CPU is identical to the first run's,
++// (2) <dir>/cpuid.<pid> has a line for every site, at the site's address, from this thread, with the values this run
++// received. On a real kernel the variable is ignored: (1) is checked and (2) reports SKIP.
++//
++// Build: eac-tests/cpuid-log/build.sh [clang]    Run: ./cpuid_log_test   (exit status = number of failed checks)
++
++typedef unsigned long u64;
++typedef long i64;
++typedef unsigned int u32;
++
++static inline i64 sc3(i64 nr, i64 a, i64 b, i64 c) {
++  i64 ret;
++  __asm__ volatile("syscall" : "=a"(ret) : "a"(nr), "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory");
++  return ret;
++}
++enum { SYS_read = 0, SYS_write = 1, SYS_open = 2, SYS_close = 3, SYS_getpid = 39, SYS_execve = 59, SYS_exit_group = 231, SYS_gettid = 186, SYS_unlink = 87 };
++
++static u64 slen(const char* s) { u64 n = 0; while (s[n]) ++n; return n; }
++static void out(const char* s) { sc3(SYS_write, 1, (i64)s, slen(s)); }
++static char* append_str(char* p, const char* s) { while (*s) *p++ = *s++; *p = 0; return p; }
++static char* append_hex(char* p, u64 v) {
++  char b[17];
++  int n = 0;
++  if (!v) b[n++] = '0';
++  while (v) { b[n++] = "0123456789abcdef"[v & 15]; v >>= 4; }
++  while (n) *p++ = b[--n];
++  *p = 0;
++  return p;
++}
++static char* append_dec(char* p, u64 v) {
++  char b[24];
++  int n = 0;
++  if (!v) b[n++] = '0';
++  while (v) { b[n++] = '0' + v % 10; v /= 10; }
++  while (n) *p++ = b[--n];
++  *p = 0;
++  return p;
++}
++static int starts(const char* s, const char* k) { while (*k) if (*s++ != *k++) return 0; return 1; }
++// Parses a hex number with an optional 0x prefix; advances *pp past it.
++static u64 parse_hex(const char** pp) {
++  const char* p = *pp;
++  u64 v = 0;
++  if (p[0] == '0' && p[1] == 'x') p += 2;
++  for (;; ++p) {
++    const char c = *p;
++    if (c >= '0' && c <= '9') v = v * 16 + (c - '0');
++    else if (c >= 'a' && c <= 'f') v = v * 16 + (c - 'a' + 10);
++    else break;
++  }
++  *pp = p;
++  return v;
++}
++static u64 parse_dec(const char** pp) { const char* p = *pp; u64 v = 0; while (*p >= '0' && *p <= '9') v = v * 10 + (*p++ - '0'); *pp = p; return v; }
++
++static int failures, skipped;
++static void check(int ok, const char* what) { out(ok ? "PASS: " : "FAIL: "); out(what); out("\n"); if (!ok) ++failures; }
++
++// Five CPUID sites with a global label on the instruction itself. Leaf 1 carries the current CPU (APIC id in EBX), so
++// it is not compared across runs, only against the log.
++#define NSITES 5
++static const u32 site_fn[NSITES] = {0, 1, 7, 0x80000000u, 0xd};
++static const u32 site_leaf[NSITES] = {0, 0, 0, 0, 1};
++static const int site_stable[NSITES] = {1, 0, 1, 1, 1};
++extern const char cpuid_site0[], cpuid_site1[], cpuid_site2[], cpuid_site3[], cpuid_site4[];
++static const char* const site_addr[NSITES] = {cpuid_site0, cpuid_site1, cpuid_site2, cpuid_site3, cpuid_site4};
++#define SITE(n, r)                                                                                                    \
++  __asm__ volatile(".globl cpuid_site" #n "\ncpuid_site" #n ":\n cpuid"                                            \
++                   : "=a"(r[0]), "=b"(r[1]), "=c"(r[2]), "=d"(r[3])                                                    \
++                   : "a"(site_fn[n]), "c"(site_leaf[n]))
++__attribute__((noinline)) static void run_sites(u32 res[NSITES][4]) {
++  SITE(0, res[0]);
++  SITE(1, res[1]);
++  SITE(2, res[2]);
++  SITE(3, res[3]);
++  SITE(4, res[4]);
++}
++
++static char logbuf[1 << 16];
++
++static void second_run(char** argv, const char* dir) {
++  u32 res[NSITES][4];
++  run_sites(res);
++  const i64 tid = sc3(SYS_gettid, 0, 0, 0);
++
++  // (1) The values are those of the run without the log.
++  const char* a = argv[1];
++  int same = 1;
++  for (int s = 0; s < NSITES; ++s)
++    for (int r = 0; r < 4; ++r) {
++      const u64 v = parse_hex(&a);
++      if (*a == ',') ++a;
++      if (site_stable[s] && v != res[s][r]) same = 0;
++    }
++  check(same, "CPUID returns the same values with the log on as with it off");
++
++  // (2) The log has one line per site with this thread, the site's RIP, the request and the values received.
++  char path[512];
++  append_dec(append_str(append_str(path, dir), "/cpuid."), sc3(SYS_getpid, 0, 0, 0));
++  const i64 fd = sc3(SYS_open, (i64)path, 0, 0);
++  if (fd < 0) {
++    out("SKIP: no CPUID log at "); out(path); out(" (not running under FEX with FEX_CPUIDLOG)\n");
++    skipped = 1;
++    return;
++  }
++  i64 n = 0, got;
++  while (n < (i64)sizeof(logbuf) - 1 && (got = sc3(SYS_read, fd, (i64)logbuf + n, sizeof(logbuf) - 1 - n)) > 0) n += got;
++  sc3(SYS_close, fd, 0, 0);
++  sc3(SYS_unlink, (i64)path, 0, 0);
++  logbuf[n < 0 ? 0 : n] = 0;
++
++  int found[NSITES] = {0}, exact[NSITES] = {0};
++  for (const char* p = logbuf; *p;) {
++    const char* q = p;
++    const u64 t = parse_dec(&q); ++q;
++    const u64 rip = parse_hex(&q); ++q;
++    const u64 fn = parse_hex(&q); ++q;
++    const u64 leaf = parse_hex(&q);
++    u64 v[4] = {0};
++    if (starts(q, " = ")) {
++      q += 3;
++      for (int r = 0; r < 4; ++r) { v[r] = parse_hex(&q); if (*q == ' ') ++q; }
++    }
++    for (int s = 0; s < NSITES; ++s) {
++      if (rip != (u64)site_addr[s]) continue;
++      found[s] = 1;
++      if (t == (u64)tid && fn == site_fn[s] && leaf == site_leaf[s] && v[0] == res[s][0] && v[1] == res[s][1] && v[2] == res[s][2] && v[3] == res[s][3])
++        exact[s] = 1;
++    }
++    while (*p && *p != '\n') ++p;
++    if (*p) ++p;
++  }
++  int all_found = 1, all_exact = 1;
++  for (int s = 0; s < NSITES; ++s) { all_found &= found[s]; all_exact &= exact[s]; }
++  check(all_found, "the log has a line at the RIP of each of the five CPUID instructions");
++  check(all_exact, "each of those lines names this thread, the function and subleaf requested and the values received");
++}
++
++__attribute__((used)) static void entry_c(u64* sp) {
++  u64 argc = sp[0];
++  char** argv = (char**)(sp + 1);
++  char** envp = argv + argc + 1;
++  const char* dir = "/tmp";
++  u64 n = 0;
++  for (; envp[n]; ++n)
++    if (starts(envp[n], "TMPDIR=") && envp[n][7]) dir = envp[n] + 7;
++  if (argc >= 2) {
++    for (u64 i = 0; envp[i]; ++i)
++      if (starts(envp[i], "FEX_CPUIDLOG=")) dir = envp[i] + 13;
++    second_run(argv, dir);
++    out(failures ? "RESULT: FAIL\n" : skipped ? "RESULT: SKIP\n" : "RESULT: PASS\n");
++    sc3(SYS_exit_group, failures, 0, 0);
++  }
++  // First run: log off (a FEX_CPUIDLOG already present is dropped), results passed on to the second run.
++  u32 res[NSITES][4];
++  run_sites(res);
++  static char arg[NSITES * 4 * 9 + 8], opt[600];
++  char* p = arg;
++  for (int s = 0; s < NSITES; ++s)
++    for (int r = 0; r < 4; ++r) { p = append_hex(p, res[s][r]); *p++ = ','; }
++  *p = 0;
++  append_str(append_str(opt, "FEX_CPUIDLOG="), dir);
++  char* newenv[n + 2];
++  u64 k = 0;
++  for (u64 i = 0; i < n; ++i)
++    if (!starts(envp[i], "FEX_CPUIDLOG=")) newenv[k++] = envp[i];
++  newenv[k++] = opt;
++  newenv[k] = 0;
++  char* newargv[3] = {argv[0], arg, 0};
++  sc3(SYS_execve, (i64)"/proc/self/exe", (i64)newargv, (i64)newenv);
++  out("FAIL: re-exec failed\nRESULT: FAIL\n");
++  sc3(SYS_exit_group, 1, 0, 0);
++}
++__attribute__((naked, used)) void _start(void) { __asm__ volatile("mov %rsp, %rdi\n and $-16, %rsp\n call entry_c\n"); }
+diff --git a/eac-tests/run-all.sh b/eac-tests/run-all.sh
+index da99c94e3..2ade42a16 100755
+--- a/eac-tests/run-all.sh
++++ b/eac-tests/run-all.sh
+@@ -29,6 +29,7 @@ signal-race         seccomp_signal_race_test    PASS FEX_NEEDSSECCOMP=1
+ fdexec-argv         fdexec_argv_test            PASS -
+ execve-seccomp      execve_seccomp_test         PASS FEX_NEEDSSECCOMP=1
+ cpuid-fault         cpuid_fault_test            PASS -
++cpuid-log           cpuid_log_test              PASS -
+ proc-status         proc_status_test            PASS -
+ proc-maps           proc_maps_test              PASS -
+ guest-maps          guest_maps_test             PASS -
+-- 
+2.43.0
+

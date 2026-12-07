@@ -1,0 +1,145 @@
+name: Build x64 guest runtime
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Archive version: x64-guest-runtime-<version>.tzst. Empty = today's UTC date (YYYYMMDD). Never reuse a published version."
+        required: false
+        default: ""
+  pull_request:
+    paths:
+      - .github/workflows/build-runtime.yml
+      - scripts/build-runtime-archive.sh
+      - scripts/runtime/**
+      - scripts/fex/bionic-build.sh
+      - patches/fex-min/*.patch
+      - patches/fex-owner/**
+      - native-vulkan-bridge/src/**
+      - overlay-src/**
+      - parent-src/**
+      - runtime-archive.paths
+
+permissions:
+  contents: read
+
+env:
+  WORK: ${{ github.workspace }}/build-runtime
+
+jobs:
+  android:
+    name: FEX, Vulkan bridge, gnparent (NDK)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build zstd
+      - name: Cache the NDK
+        uses: actions/cache@v4
+        with:
+          path: build-runtime/android-ndk-r27d
+          # Keep in step with NDK_SHA256 in scripts/runtime/pins.sh (step ndk verifies the version either way).
+          key: ndk-r27d-601246087a682d19
+      - run: scripts/build-runtime-archive.sh ndk
+      - run: scripts/build-runtime-archive.sh fex
+      - run: scripts/build-runtime-archive.sh bridge
+      - run: scripts/build-runtime-archive.sh parent
+      - name: Pack the stage (keeps modes)
+        run: tar -C "$WORK/stage" -cf android-stage.tar fex-bionic native-vk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-stage
+          path: android-stage.tar
+          retention-days: 3
+
+  rootfs:
+    name: rootfs and overlay library (Debian container)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/build-runtime-archive.sh rootfs
+      - name: Pack the stage (keeps modes and symlinks)
+        run: tar -C "$WORK/stage" -cf rootfs-stage.tar rootfs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rootfs-stage
+          path: rootfs-stage.tar
+          retention-days: 3
+
+  assemble:
+    name: Assemble, check, publish artifact
+    needs: [android, rootfs]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          v="${INPUT_VERSION:-$(date -u +%Y%m%d)}"
+          echo "$v" | grep -Eq '^[0-9]{8}(\.[0-9]+)?$' || { echo "version must be YYYYMMDD or YYYYMMDD.N, got '$v'"; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "name=x64-guest-runtime-$v.tzst" >> "$GITHUB_OUTPUT"
+      - name: Install tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zstd binutils
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "*-stage"
+          merge-multiple: true
+      - name: Unpack the stages
+        run: mkdir -p "$WORK/stage" && tar -C "$WORK/stage" -xf android-stage.tar && tar -C "$WORK/stage" -xf rootfs-stage.tar
+      - name: Assemble
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/build-runtime-archive.sh assemble
+      - name: Check
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: scripts/build-runtime-archive.sh check
+      - uses: actions/upload-artifact@v4
+        with:
+          name: x64-guest-runtime
+          path: |
+            build-runtime/dist/${{ steps.version.outputs.name }}
+            build-runtime/dist/SHA256SUMS
+          compression-level: 0
+          if-no-files-found: error
+      - name: Upload to the download host
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          NAME: ${{ steps.version.outputs.name }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          AWS_DEFAULT_REGION: auto
+          BUCKET: gamenative-assets
+          PUBLIC_URL: https://downloads.gamenative.app
+        run: |
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ] || [ -z "$R2_ENDPOINT" ]; then
+            echo "Skipping the upload: the repository secrets R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_ENDPOINT are not all set."
+            exit 0
+          fi
+          f="$WORK/dist/$NAME"
+          sha=$(sha256sum "$f" | cut -d' ' -f1)
+          set +e
+          err=$(aws s3api head-object --bucket "$BUCKET" --key "$NAME" --endpoint-url "$R2_ENDPOINT" 2>&1 >/dev/null)
+          rc=$?
+          set -e
+          if [ $rc -eq 0 ]; then
+            echo "::error::s3://$BUCKET/$NAME already exists. A published name is never reused: run the workflow again with a new version (YYYYMMDD.N)."
+            exit 1
+          fi
+          case "$err" in
+            *"(404)"*|*"Not Found"*) echo "s3://$BUCKET/$NAME does not exist yet; uploading." ;;
+            *) echo "::error::Could not check whether s3://$BUCKET/$NAME exists: $err"; exit 1 ;;
+          esac
+          aws s3api put-object --bucket "$BUCKET" --key "$NAME" --body "$f" --endpoint-url "$R2_ENDPOINT" \
+            --if-none-match '*' --content-type application/zstd --cache-control "public, max-age=31536000, immutable" >/dev/null
+          got=$(curl -fsSL --retry 5 "$PUBLIC_URL/$NAME" | sha256sum | cut -d' ' -f1)
+          if [ "$got" != "$sha" ]; then
+            echo "::error::$PUBLIC_URL/$NAME has sha256 $got, expected $sha"
+            exit 1
+          fi
+          echo "Published $PUBLIC_URL/$NAME"
+          echo "sha256 $sha"

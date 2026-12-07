@@ -1,0 +1,103 @@
+From e9f7078453b4e05e6dc3fe257915f21668d977a6 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Tue, 24 Nov 2026 19:05:18 +0530
+Subject: [PATCH] proc: optional filter for hidepid in the mount option lists (FEX_PROCHIDEPIDFILTER)
+
+---
+ .../EmulatedFiles/EmulatedFiles.cpp           | 79 +++++++++++++++++++
+ 1 file changed, 79 insertions(+)
+
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
+index cbaa6fb0d..e39f08dc8 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
+@@ -770,7 +770,86 @@ static int32_t ProcCmdlineWithoutLoader(const char* pathname, int flags) {
+   return FD;
+ }
+ 
++// Optional compatibility experiment: omit hidepid from proc mount option lists.
++// This only changes the guest's mount metadata, not host process visibility.
++static int ProcMountOptions(const char* Path, int Flags) {
++  const char* Enabled = getenv("FEX_PROCHIDEPIDFILTER");
++  if (!Enabled || strcmp(Enabled, "1") != 0 || strncmp(Path, "/proc/", 6) != 0 ||
++      (Flags & O_ACCMODE) != O_RDONLY || (Flags & O_PATH)) {
++    return -1;
++  }
++  const char* Name = strrchr(Path, '/');
++  if (!Name || (strcmp(Name, "/mounts") != 0 && strcmp(Name, "/mountinfo") != 0)) {
++    return -1;
++  }
++  // The caller resolves proc symlinks before dispatching here.
++  const int HostFD = ::open(Path, O_RDONLY | O_CLOEXEC);
++  if (HostFD < 0) {
++    return -1;
++  }
++  fextl::string Data;
++  char Buffer[4096];
++  ssize_t Count;
++  while ((Count = ::read(HostFD, Buffer, sizeof(Buffer))) != 0) {
++    if (Count < 0) {
++      if (errno == EINTR) {
++        continue;
++      }
++      ::close(HostFD);
++      return -1;
++    }
++    Data.append(Buffer, Count);
++  }
++  ::close(HostFD);
++
++  // Match complete comma-separated options, preserving all other bytes.
++  size_t Pos = 0;
++  while ((Pos = Data.find("hidepid=", Pos)) != fextl::string::npos) {
++    if (Pos == 0 || (Data[Pos - 1] != ',' && Data[Pos - 1] != ' ')) {
++      Pos += 8;
++      continue;
++    }
++    const size_t End = Data.find_first_of(", \n", Pos);
++    const size_t Length = (End == fextl::string::npos ? Data.size() : End) - Pos;
++    if (Data[Pos - 1] == ',') {
++      --Pos;
++      Data.erase(Pos, Length + 1);
++    } else if (End != fextl::string::npos && Data[End] == ',') {
++      Data.erase(Pos, Length + 1);
++    } else {
++      Data.replace(Pos, Length, "defaults");
++      Pos += 8;
++    }
++  }
++  const int FD = GenTmpFD(Path, Flags);
++  if (FD < 0) {
++    return -1;
++  }
++  size_t Written = 0;
++  while (Written < Data.size()) {
++    Count = ::write(FD, Data.data() + Written, Data.size() - Written);
++    if (Count < 0 && errno == EINTR) {
++      continue;
++    }
++    if (Count <= 0) {
++      ::close(FD);
++      return -1;
++    }
++    Written += Count;
++  }
++  lseek(FD, 0, SEEK_SET);
++  SealTmpFD(FD);
++  return FD;
++}
++
+ int32_t EmulatedFDManager::Open(const char* pathname, int flags, uint32_t mode) {
++  if (pathname) {
++    const int MountFD = ProcMountOptions(pathname, flags);
++    if (MountFD >= 0) {
++      return MountFD;
++    }
++  }
++
+   auto Creator = FDReadCreators.end();
+   if (pathname) {
+     Creator = FDReadCreators.find(pathname);
+-- 
+2.43.0
+

@@ -1,0 +1,471 @@
+From c32c016913cd583291c10e15a2a4b33d2d2764b1 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Tue, 1 Dec 2026 12:08:41 +0530
+Subject: [PATCH] Invalidation: no exclusive code lock for guest ranges without
+ translated code
+
+Every guest mmap, munmap, mremap and mprotect took CodeInvalidationMutex exclusively, also when the range held no translated code. The mutex favors writers, so each call waited for every compile in flight and blocked every new compile in every thread until it was done. A process that changes protection tens of thousands of times stalled its compiles each time.
+
+ThreadManager::InvalidateGuestCodeRange now first calls InvalidateCodeRangeWithoutCode under the shared lock. It returns true when no code buffer has translated code in the range, and the invalidation is then complete. Otherwise the caller takes the exclusive lock and runs the old path (InvalidateCodeBuffersCodeRange checks again under it). The overload with a callback, used for SMC write faults, is unchanged. munmap also takes the exclusive lock for RemoveForceTSOInformation only when HasForceTSOInformation finds something in the range.
+
+What the exclusive lock guaranteed, and how it still holds: a compile holds the shared lock from before it reads guest memory until its block is published. Before, an invalidation waited for it, then found its pages and dropped the block. Now a compile can read a range that an invalidation without the exclusive lock changes before the block's pages are published, and that invalidation finds no code. So:
+1. InvalidateCodeRangeWithoutCode bumps the executable-range epoch, records the range in a ring of the last 4096 ranges with a sequence number (under CodelessInvalidationLock), then looks for code pages in every live code buffer under that buffer's lookup lock.
+2. CompileBlock notes the sequence number after it takes the shared lock, before it reads anything. It publishes the block's code pages and entry points in one hold of its code buffer's lookup write lock (they were separate acquisitions), and inside that hold first checks the ranges recorded since its start against the block's code pages. On an overlap, or if more than 4096 ranges were recorded, it publishes nothing and compiles again from the current memory.
+3. Either the invalidation's look at the lookup map comes after the block is published (it finds the pages and takes the exclusive path, which drops the block), or the publish comes after the invalidation recorded its range (the compile sees it). Both are ordered by the same lookup lock, and the record comes before the look in the invalidating thread.
+4. A compile that starts after the range was recorded also sees the epoch bump made before it, so its decoder does not use a cached executable range from before the change. The decoder now checks the epoch once per decode instead of on every fetch: before, nothing could change during a decode; now a change that touches the decoded code is caught by step 2, and checking on every fetch made a compile take the guest mapping lock again after every protection change any thread made meanwhile.
+5. A code buffer allocated after the invalidation copied the buffer list only receives blocks from compiles that publish after the range was recorded, which check it.
+The list of code buffers is copied (into a fixed array, no allocation: the SIGSEGV handler reaches this path) before their locks are taken: a compile can hold a buffer's lookup lock while it allocates a new buffer, which takes CodeBufferListLock. More than 8 live buffers falls back to the exclusive path.
+
+After two lost races a compile makes invalidations take the exclusive lock until it is published (CodelessInvalidationBlockers), so it cannot be retried without end. A compile that loses the race may already have write-protected a page for SMC tracking; a later write to that page faults once and makes it writable again, as with an invalidation that drops a block.
+
+The fast path holds the shared lock, so a fork (which takes CodeInvalidationMutex exclusively) never copies the new lock or a lookup lock held. Code cache loading (EnableLoadedSection, ENABLECODECACHINGWIP) publishes without the shared lock and is not covered; it is off by default.
+---
+ FEXCore/Source/Interface/Context/Context.h    |  28 ++++
+ FEXCore/Source/Interface/Core/Core.cpp        | 158 ++++++++++++++++--
+ FEXCore/Source/Interface/Core/Frontend.cpp    |  15 +-
+ FEXCore/Source/Interface/Core/LookupCache.h   |  25 +++
+ FEXCore/include/FEXCore/Core/Context.h        |   9 +
+ .../LinuxSyscalls/SyscallsSMCTracking.cpp     |  13 +-
+ .../LinuxSyscalls/ThreadManager.h             |  11 ++
+ 7 files changed, 237 insertions(+), 22 deletions(-)
+
+diff --git a/FEXCore/Source/Interface/Context/Context.h b/FEXCore/Source/Interface/Context/Context.h
+index aa39b26d2..22867f8b3 100644
+--- a/FEXCore/Source/Interface/Context/Context.h
++++ b/FEXCore/Source/Interface/Context/Context.h
+@@ -20,12 +20,14 @@
+ #include <FEXCore/fextl/unordered_map.h>
+ #include <FEXCore/fextl/vector.h>
+ 
++#include <array>
+ #include <atomic>
+ #include <cstddef>
+ #include <cstdint>
+ #include <mutex>
+ #include <optional>
+ #include <shared_mutex>
++#include <span>
+ 
+ namespace FEXCore {
+ class SignalDelegator;
+@@ -227,6 +229,7 @@ public:
+     ExecutableRangeEpoch.fetch_add(1, std::memory_order_acq_rel);
+   }
+   bool InvalidateCodeBuffersCodeRange(uint64_t Start, uint64_t Length) override;
++  bool InvalidateCodeRangeWithoutCode(uint64_t Start, uint64_t Length) override;
+   std::atomic<uint64_t> ExecutableRangeEpoch {};
+   void InvalidateThreadCachedCodeRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length, bool CodeMayBeCached) override;
+   FEXCore::Utils::WritePriorityMutex::Mutex& GetCodeInvalidationMutex() override {
+@@ -246,6 +249,7 @@ public:
+   void AddForceTSOInformation(const IntervalList<uint64_t>& ValidRanges, fextl::set<uint64_t>&& Instructions) override;
+ 
+   void RemoveForceTSOInformation(uint64_t Address, uint64_t Size) override;
++  bool HasForceTSOInformation(uint64_t Address, uint64_t Size) override;
+ 
+   void MarkMonoDetected() override {
+     MonoDetected = true;
+@@ -433,6 +437,8 @@ public:
+   [[nodiscard]]
+   CompileCodeResult CompileCode(FEXCore::Core::InternalThreadState* Thread, uint64_t GuestRIP, uint64_t MaxInst = 0);
+   uintptr_t CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_t GuestRIP, uint64_t MaxInst = 0);
++  // One compile; sets Stale instead of publishing if InvalidateCodeRangeWithoutCode changed its pages meanwhile.
++  uintptr_t CompileBlockAttempt(FEXCore::Core::CpuStateFrame* Frame, uint64_t GuestRIP, uint64_t MaxInst, bool& Stale);
+   uintptr_t CompileSingleStep(FEXCore::Core::CpuStateFrame* Frame, uint64_t GuestRIP);
+ 
+   FEXCore::JITSymbols Symbols;
+@@ -523,5 +529,27 @@ private:
+ 
+   std::mutex CodeBufferListLock;
+   fextl::vector<std::weak_ptr<CPU::CodeBuffer>> CodeBufferList;
++
++  // Ranges invalidated by InvalidateCodeRangeWithoutCode, the most recent ones, for compiles that ran concurrently.
++  // A compile notes CodelessInvalidationSeq before it decodes and checks the ranges recorded since then against its
++  // code pages before it publishes the block (CodelessInvalidationOverlaps).
++  struct CodelessInvalidationRange {
++    uint64_t Start;
++    uint64_t End;
++  };
++  // A guest changing protection in a loop records a few hundred thousand ranges a second; a compile under contention
++  // can take milliseconds. Past this many records a compile can't tell what changed and runs again.
++  static constexpr size_t CodelessInvalidationRingSize = 4096;
++  std::mutex CodelessInvalidationLock;
++  uint64_t CodelessInvalidationSeq {};
++  std::array<CodelessInvalidationRange, CodelessInvalidationRingSize> CodelessInvalidationRing {};
++  // Non-zero while a compile that lost the race several times runs: invalidations then take the exclusive lock.
++  std::atomic<uint32_t> CodelessInvalidationBlockers {};
++
++  uint64_t CodelessInvalidationSnapshot() {
++    std::scoped_lock lk {CodelessInvalidationLock};
++    return CodelessInvalidationSeq;
++  }
++  bool CodelessInvalidationOverlaps(uint64_t SeqAtStart, std::span<const uint64_t> CodePages);
+ };
+ } // namespace FEXCore::Context
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+index 5c5bcbfda..cc103f865 100644
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -878,6 +878,48 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+     }
+   }
+ 
++  // A compile that read guest memory InvalidateCodeRangeWithoutCode changed meanwhile is not published and runs again.
++  // After a few such losses, invalidations take the exclusive lock until this compile is published, which waits for it.
++  constexpr uint32_t AttemptsBeforeBlocking = 2;
++  for (uint32_t Attempt = 0;; ++Attempt) {
++    const bool Blocking = Attempt >= AttemptsBeforeBlocking;
++    if (Blocking) {
++      CodelessInvalidationBlockers.fetch_add(1, std::memory_order_acq_rel);
++    }
++    bool Stale = false;
++    const auto HostCode = CompileBlockAttempt(Frame, GuestRIP, MaxInst, Stale);
++    if (Blocking) {
++      CodelessInvalidationBlockers.fetch_sub(1, std::memory_order_acq_rel);
++    }
++    if (!Stale) {
++      return HostCode;
++    }
++    FEXCORE_PROFILE_INSTANT("CompileBlock: guest range changed during the compile");
++  }
++}
++
++bool ContextImpl::CodelessInvalidationOverlaps(uint64_t SeqAtStart, std::span<const uint64_t> CodePages) {
++  std::scoped_lock lk {CodelessInvalidationLock};
++  if (CodelessInvalidationSeq == SeqAtStart || CodePages.empty()) {
++    return false;
++  }
++  if (CodelessInvalidationSeq - SeqAtStart > CodelessInvalidationRingSize) {
++    // The ranges have been overwritten: assume one of them overlapped.
++    return true;
++  }
++  for (uint64_t Seq = SeqAtStart; Seq != CodelessInvalidationSeq; ++Seq) {
++    const auto& Range = CodelessInvalidationRing[Seq % CodelessInvalidationRingSize];
++    for (auto Page : CodePages) {
++      const uint64_t PageBase = Page & FEXCore::Utils::FEX_PAGE_MASK;
++      if (PageBase < Range.End && PageBase + FEXCore::Utils::FEX_PAGE_SIZE > Range.Start) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
++uintptr_t ContextImpl::CompileBlockAttempt(FEXCore::Core::CpuStateFrame* Frame, uint64_t GuestRIP, uint64_t MaxInst, bool& Stale) {
+   auto Thread = Frame->Thread;
+   FEXCORE_PROFILE_SCOPED("CompileBlock");
+   FEXCORE_PROFILE_ACCUMULATION(Thread, AccumulatedJITTime);
+@@ -887,6 +929,10 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+   // Invalidate might take a unique lock on this, to guarantee that during invalidation no code gets compiled
+   auto lk = GuardSignalDeferringSection<std::shared_lock>(CodeInvalidationMutex, Thread);
+ 
++  // InvalidateCodeRangeWithoutCode runs under the shared lock as well: note its ranges from here on, before anything
++  // of the guest's memory or mappings is read.
++  const uint64_t CodelessInvalidationSeqAtStart = CodelessInvalidationSnapshot();
++
+   // Is the code in the cache?
+   // The backends only check L1 and L2, not L3
+   if (auto HostCode = Thread->LookupCache->FindBlock(Thread, GuestRIP)) {
+@@ -909,17 +955,30 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+           if (!Thread->LookupCache->HasBlockExecutableRange(CodePage)) {
+             SyscallHandler->MarkGuestExecutableRange(Thread, CodePage, FEXCore::Utils::FEX_PAGE_SIZE);
+           }
+-          Thread->LookupCache->AddBlockExecutableRange(Thread, Hit->EntryPointRIPs, CodePage, FEXCore::Utils::FEX_PAGE_SIZE);
+         }
+ 
+         LOGMAN_THROW_A_FMT(Hit->EntryPointRIPs.size() == Hit->EntryPointHostOffsets.size(), "Mismatched Disk Cache entrypoint pairs!");
+ 
+         uintptr_t CachedHostCode = 0;
+-        for (size_t i = 0; i < Hit->EntryPointRIPs.size(); i++) {
+-          void* HostAddr = LoadedCode.BlockBegin + Hit->EntryPointHostOffsets[i];
+-          Thread->LookupCache->AddBlockMapping(Thread, Hit->EntryPointRIPs[i], Hit->GuestPages, HostAddr);
+-          if (Hit->EntryPointRIPs[i] == GuestRIP) {
+-            CachedHostCode = reinterpret_cast<uintptr_t>(HostAddr);
++        {
++          // Published like a compiled block, see the JIT path below.
++          auto PublishLock = Thread->LookupCache->AcquireWriteLock(Thread);
++          if (CodelessInvalidationOverlaps(CodelessInvalidationSeqAtStart, Hit->GuestPages)) {
++            Stale = true;
++            Thread->FrontendDecoder->DelayedDisownBuffer();
++            Thread->FrontendDecoder->ValidateDisownedOrFree();
++            Thread->OpDispatcher->ValidateDisownedOrFree();
++            return 0;
++          }
++          for (auto& CodePage : Hit->GuestPages) {
++            Thread->LookupCache->AddBlockExecutableRange(Hit->EntryPointRIPs, CodePage, FEXCore::Utils::FEX_PAGE_SIZE, PublishLock);
++          }
++          for (size_t i = 0; i < Hit->EntryPointRIPs.size(); i++) {
++            void* HostAddr = LoadedCode.BlockBegin + Hit->EntryPointHostOffsets[i];
++            Thread->LookupCache->AddBlockMapping(Hit->EntryPointRIPs[i], Hit->GuestPages, HostAddr, PublishLock);
++            if (Hit->EntryPointRIPs[i] == GuestRIP) {
++              CachedHostCode = reinterpret_cast<uintptr_t>(HostAddr);
++            }
+           }
+         }
+ 
+@@ -1001,8 +1060,8 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+     // contain code, inform the frontend so it can setup SMC detection.
+     // The page must be protected before it is published as containing code: another thread compiling from the same
+     // page skips the protection once it sees the page registered, and would otherwise run its block (and write to the
+-    // page without faulting) before the first thread's mprotect lands. Invalidation can't interleave here, it takes
+-    // CodeInvalidationMutex exclusively.
++    // page without faulting) before the first thread's mprotect lands. An invalidation that takes CodeInvalidationMutex
++    // exclusively can't interleave here; one that does not is caught where the block is published below.
+     auto BlockInfo = Thread->FrontendDecoder->GetDecodedBlockInfo();
+     CodePages.reserve(BlockInfo->CodePages.size());
+     CodePages.insert(CodePages.end(), BlockInfo->CodePages.begin(), BlockInfo->CodePages.end());
+@@ -1010,7 +1069,33 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+       if (!Thread->LookupCache->HasBlockExecutableRange(CodePage)) {
+         SyscallHandler->MarkGuestExecutableRange(Thread, CodePage, FEXCore::Utils::FEX_PAGE_SIZE);
+       }
+-      Thread->LookupCache->AddBlockExecutableRange(Thread, BlockInfo->EntryPoints, CodePage, FEXCore::Utils::FEX_PAGE_SIZE);
++    }
++  }
++
++  // Publish the code pages and the entry points in one hold of the shared map's lock, after checking that no
++  // invalidation without the exclusive lock (InvalidateCodeRangeWithoutCode) changed one of the pages since this compile
++  // started. Such an invalidation records its range first and then looks for code pages, under the same lock: either it
++  // finds this block's pages (and takes the exclusive lock, which waits for this compile and then drops the block), or
++  // this check finds its range and the block is compiled again from the current memory.
++  {
++    auto PublishLock = Thread->LookupCache->AcquireWriteLock(Thread);
++    if (CodelessInvalidationOverlaps(CodelessInvalidationSeqAtStart, CodePages)) {
++      Stale = true;
++      if (!CodeCache.IsGeneratingCache) {
++        Thread->CPUBackend->ClearRelocations();
++      }
++      Thread->FrontendDecoder->ValidateDisownedOrFree();
++      Thread->OpDispatcher->ValidateDisownedOrFree();
++      return 0;
++    }
++    if (NeedsAddGuestCodeRanges) {
++      const auto& EntryPoints = Thread->FrontendDecoder->GetDecodedBlockInfo()->EntryPoints;
++      for (auto CodePage : CodePages) {
++        Thread->LookupCache->AddBlockExecutableRange(EntryPoints, CodePage, FEXCore::Utils::FEX_PAGE_SIZE, PublishLock);
++      }
++    }
++    for (auto [GuestAddr, HostAddr] : CompiledCode.EntryPoints) {
++      Thread->LookupCache->AddBlockMapping(GuestAddr, CodePages, HostAddr, PublishLock);
+     }
+   }
+ 
+@@ -1036,11 +1121,6 @@ uintptr_t ContextImpl::CompileBlock(FEXCore::Core::CpuStateFrame* Frame, uint64_
+     }
+   }
+ 
+-  // Insert to lookup cache
+-  for (auto [GuestAddr, HostAddr] : CompiledCode.EntryPoints) {
+-    Thread->LookupCache->AddBlockMapping(Thread, GuestAddr, CodePages, HostAddr);
+-  }
+-
+   // Clear any relocations that might have been generated
+   if (!CodeCache.IsGeneratingCache) {
+     Thread->CPUBackend->ClearRelocations();
+@@ -1092,6 +1172,56 @@ bool ContextImpl::InvalidateCodeBuffersCodeRange(uint64_t Start, uint64_t Length
+   return Found;
+ }
+ 
++bool ContextImpl::InvalidateCodeRangeWithoutCode(uint64_t Start, uint64_t Length) {
++  FEXCORE_PROFILE_SCOPED("InvalidateCodeRangeWithoutCode");
++
++  if (Length == 0 || CodelessInvalidationBlockers.load(std::memory_order_acquire)) {
++    return false;
++  }
++  const uint64_t End = Start + Length < Start ? UINT64_MAX : Start + Length;
++
++  // Order matters, see CompileBlockAttempt where the block is published:
++  // 1. Threads forget their cached executable range. A compile that notes the sequence number after step 2 has seen this.
++  InvalidateExecutableRangeCaches();
++  // 2. Record the range. A compile that noted an older sequence number and touches the range is not published.
++  {
++    std::scoped_lock lk {CodelessInvalidationLock};
++    CodelessInvalidationRing[CodelessInvalidationSeq % CodelessInvalidationRingSize] = {Start, End};
++    ++CodelessInvalidationSeq;
++  }
++  // 3. Look for translated code, under each code buffer's lock that blocks are published under. A block published before
++  //    this look is found here; one published after it was checked against the range recorded in step 2.
++  //    The list is copied first: a compile can hold a code buffer's lock while it allocates a new buffer, which takes
++  //    CodeBufferListLock. No allocation: this runs in the SIGSEGV handler too (InvalidateWrittenCodePage).
++  std::array<fextl::shared_ptr<CPU::CodeBuffer>, 8> Buffers;
++  size_t NumBuffers = 0;
++  {
++    std::scoped_lock lk {CodeBufferListLock};
++    for (auto& Weak : CodeBufferList) {
++      if (auto Strong = Weak.lock()) {
++        if (NumBuffers == Buffers.size()) {
++          return false;
++        }
++        Buffers[NumBuffers++] = std::move(Strong);
++      }
++    }
++  }
++  for (size_t i = 0; i < NumBuffers; ++i) {
++    if (Buffers[i]->LookupCache->HasCodeInRange(Start, End - Start)) {
++      return false;
++    }
++  }
++  return true;
++}
++
++bool ContextImpl::HasForceTSOInformation(uint64_t Address, uint64_t Size) {
++  if (ForceTSOValidRanges.Intersect({Address, Address + Size})) {
++    return true;
++  }
++  auto it = ForceTSOInstructions.lower_bound(Address);
++  return it != ForceTSOInstructions.end() && *it <= Address + Size;
++}
++
+ void ContextImpl::InvalidateThreadCachedCodeRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length, bool CodeMayBeCached) {
+   LOGMAN_THROW_A_FMT(CodeInvalidationMutex.try_lock() == false, "CodeInvalidationMutex needs to be unique_locked here");
+ 
+diff --git a/FEXCore/Source/Interface/Core/Frontend.cpp b/FEXCore/Source/Interface/Core/Frontend.cpp
+index 04824dd85..dad80f1a9 100644
+--- a/FEXCore/Source/Interface/Core/Frontend.cpp
++++ b/FEXCore/Source/Interface/Core/Frontend.cpp
+@@ -109,12 +109,6 @@ int32_t Decoder::CheckRangeExecutable(uint64_t Address, uint64_t Size) {
+     }
+   }
+ 
+-  // Invalidations that did not visit this thread (see InvalidateExecutableRangeCaches) bump an epoch instead.
+-  if (const auto Epoch = CTX->ExecutableRangeEpoch.load(std::memory_order_acquire); Epoch != ExecutableRangeEpochSeen) {
+-    ExecutableRangeEpochSeen = Epoch;
+-    ResetExecutableRangeCache();
+-  }
+-
+   uint64_t RemainingSize = Size;
+   while (Address < ExecutableRangeBase || Address + RemainingSize > ExecutableRangeEnd) {
+     auto RangeInfo = CTX->SyscallHandler->QueryGuestExecutableRange(Thread, Address);
+@@ -1841,6 +1835,15 @@ void Decoder::SetupDecodeInstructionsAtEntry(FEXCore::Core::InternalThreadState*
+   BlockInfo.Is64BitMode = CSSegment->L == 1;
+   LOGMAN_THROW_A_FMT(BlockInfo.Is64BitMode == CTX->Config.Is64BitMode, "Expected operating mode to not change at runtime!");
+ 
++  // Invalidations that did not visit this thread (see InvalidateExecutableRangeCaches) bump an epoch instead. It is
++  // checked once per decode: a change of an executable range during the decode that touches the decoded code is caught
++  // where the block is published (CodelessInvalidationOverlaps), and checking for every fetch would take the guest's
++  // mapping lock again after every protection change any thread makes while this decode runs.
++  if (const auto Epoch = CTX->ExecutableRangeEpoch.load(std::memory_order_acquire); Epoch != ExecutableRangeEpochSeen) {
++    ExecutableRangeEpochSeen = Epoch;
++    ResetExecutableRangeCache();
++  }
++
+   EntryPoint = PC;
+   BlockInfo.EntryPoints = {PC};
+ 
+diff --git a/FEXCore/Source/Interface/Core/LookupCache.h b/FEXCore/Source/Interface/Core/LookupCache.h
+index 981629998..2b0d2f2b8 100644
+--- a/FEXCore/Source/Interface/Core/LookupCache.h
++++ b/FEXCore/Source/Interface/Core/LookupCache.h
+@@ -147,6 +147,13 @@ struct GuestToHostMap {
+     BlockLinks->insert({{GuestDestination, HostLink}, delinker});
+   }
+ 
++  /// Returns true if a page of [Start, Start + Length) holds translated code, the pages InvalidateRange would drop.
++  bool HasCodeInRange(uint64_t Start, uint64_t Length) {
++    auto lk = AcquireReadLock();
++    auto lower = CodePages.lower_bound(Start >> 12);
++    return lower != CodePages.end() && lower->first <= ((Start + Length - 1) >> 12);
++  }
++
+   bool HasBlockExecutableRange(uint64_t Page, const LookupCacheReadLockToken&) const {
+     auto it = CodePages.find(Page >> 12);
+     return it != CodePages.end() && !it->second.empty();
+@@ -322,6 +329,24 @@ public:
+     CacheBlockMapping(Address, Entry, true, lk);
+   }
+ 
++  // The two calls above with the shared map's write lock held by the caller: a compiled block's code pages and entry
++  // points are published in one hold of the lock (see ContextImpl::CompileBlock).
++  [[nodiscard]]
++  LookupCacheWriteLockToken AcquireWriteLock(FEXCore::Core::InternalThreadState* Thread) {
++    std::optional<FEXCore::SHMStats::AccumulationBlock<uint64_t>> LockTime(
++      Thread->ThreadStats ? &Thread->ThreadStats->AccumulatedCacheWriteLockTime : nullptr);
++    return Shared->AcquireWriteLock();
++  }
++
++  bool AddBlockExecutableRange(const auto& Addresses, uint64_t Start, uint64_t Length, const LookupCacheWriteLockToken& lk) {
++    return Shared->AddBlockExecutableRange(Addresses, Start, Length, lk);
++  }
++
++  void AddBlockMapping(uint64_t Address, std::span<const uint64_t> CodePages, void* HostCode, const LookupCacheWriteLockToken& lk) {
++    const auto& Entry = Shared->AddBlockMapping(Address, CodePages, HostCode, lk);
++    CacheBlockMapping(Address, Entry, true, lk);
++  }
++
+   // Invalidates L1/L2 for a given guest block
+   void InvalidateCache(uint64_t Address, const LookupCacheWriteLockToken& lk) {
+     // Do L1
+diff --git a/FEXCore/include/FEXCore/Core/Context.h b/FEXCore/include/FEXCore/Core/Context.h
+index 5e5469736..9f6ce6299 100644
+--- a/FEXCore/include/FEXCore/Core/Context.h
++++ b/FEXCore/include/FEXCore/Core/Context.h
+@@ -147,6 +147,12 @@ public:
+   /// Drops translated code in the range from every code buffer. Returns true if any translated code was found there; when
+   /// it returns false no thread's lookup caches can refer to the range either (see InvalidateThreadCachedCodeRange).
+   FEX_DEFAULT_VISIBILITY virtual bool InvalidateCodeBuffersCodeRange(uint64_t Start, uint64_t Length) = 0;
++  /// Invalidation of a guest range without the exclusive CodeInvalidationMutex, for the common case that the range
++  /// holds no translated code. The caller holds CodeInvalidationMutex shared. Returns true if no code buffer has
++  /// translated code in the range: the invalidation is then complete (a compile that read the range meanwhile is not
++  /// published, see ContextImpl::CompileBlock). Returns false otherwise, and the caller takes CodeInvalidationMutex
++  /// exclusively and calls InvalidateCodeBuffersCodeRange as before.
++  FEX_DEFAULT_VISIBILITY virtual bool InvalidateCodeRangeWithoutCode(uint64_t Start, uint64_t Length) = 0;
+   FEX_DEFAULT_VISIBILITY virtual void
+   InvalidateThreadCachedCodeRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length, bool CodeMayBeCached = true) = 0;
+   FEX_DEFAULT_VISIBILITY virtual FEXCore::Utils::WritePriorityMutex::Mutex& GetCodeInvalidationMutex() = 0;
+@@ -197,6 +203,9 @@ public:
+   FEX_DEFAULT_VISIBILITY virtual void AddForceTSOInformation(const IntervalList<uint64_t>& ValidRanges, fextl::set<uint64_t>&& Instructions) = 0;
+ 
+   FEX_DEFAULT_VISIBILITY virtual void RemoveForceTSOInformation(uint64_t Address, uint64_t Size) = 0;
++  /// True if RemoveForceTSOInformation(Address, Size) would remove anything. The caller holds CodeInvalidationMutex,
++  /// shared is enough.
++  FEX_DEFAULT_VISIBILITY virtual bool HasForceTSOInformation(uint64_t Address, uint64_t Size) = 0;
+ 
+   FEX_DEFAULT_VISIBILITY virtual void MarkMonoDetected() = 0;
+ 
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
+index a88be529f..66c40ff78 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
+@@ -606,8 +606,17 @@ uint64_t SyscallHandler::GuestMunmap(bool Is64Bit, FEXCore::Core::InternalThread
+   InvalidateCodeRangeIfNecessary(Thread, reinterpret_cast<uint64_t>(addr), Size, PendingResourceDeletion);
+ 
+   if (length) {
+-    auto CodeInvalidationlk = FEXCore::GuardSignalDeferringSectionWithFallback(CTX->GetCodeInvalidationMutex(), Thread);
+-    CTX->RemoveForceTSOInformation(reinterpret_cast<uint64_t>(addr), length);
++    bool HasForceTSOInformation;
++    {
++      // Only take the lock exclusively when there is something to remove: it blocks every compile.
++      auto CodeInvalidationlk =
++        FEXCore::GuardSignalDeferringSectionWithFallback<std::shared_lock>(CTX->GetCodeInvalidationMutex(), Thread);
++      HasForceTSOInformation = CTX->HasForceTSOInformation(reinterpret_cast<uint64_t>(addr), length);
++    }
++    if (HasForceTSOInformation) {
++      auto CodeInvalidationlk = FEXCore::GuardSignalDeferringSectionWithFallback(CTX->GetCodeInvalidationMutex(), Thread);
++      CTX->RemoveForceTSOInformation(reinterpret_cast<uint64_t>(addr), length);
++    }
+   }
+ 
+   return Result;
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
+index 20fd426d9..62d0fd67a 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/ThreadManager.h
+@@ -264,6 +264,17 @@ public:
+ 
+   void InvalidateGuestCodeRange(FEXCore::Core::InternalThreadState* CallingThread, uint64_t Start, uint64_t Length) {
+     InvalidationStats Stats(CallingThread);
++    {
++      // Most guest mmap/munmap/mprotect calls change memory without translated code. The exclusive lock would wait for
++      // every compile in flight and block every new one meanwhile; the shared one lets them run (the compiles check the
++      // range themselves before they publish, see InvalidateCodeRangeWithoutCode).
++      auto CodeInvalidationlk =
++        FEXCore::GuardSignalDeferringSectionWithFallback<std::shared_lock>(CTX->GetCodeInvalidationMutex(), CallingThread);
++      if (CTX->InvalidateCodeRangeWithoutCode(Start, Length)) {
++        return;
++      }
++    }
++
+     std::lock_guard lk(ThreadCreationMutex);
+ 
+     // Potential deferred since Thread might not be valid.
+-- 
+2.43.0
+

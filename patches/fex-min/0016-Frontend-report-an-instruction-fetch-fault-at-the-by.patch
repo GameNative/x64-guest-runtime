@@ -1,0 +1,29 @@
+From 86c121951a4fa91db9343bdfcd12f0747120d038 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Mon, 30 Nov 2026 22:43:29 +0530
+Subject: [PATCH] Frontend: report an instruction fetch fault at the byte that
+ could not be fetched
+
+An instruction that starts on an executable page and runs into a non-executable one faults at the first byte on the second page. The decoder substitutes zero for that byte and goes on; when the decode then stopped with an error, the instruction size stayed 0 and the fault was reported at the first byte of the instruction, on the page that is executable. A guest that makes the reported page executable and retries got the same fault again without end. The size is now the count of bytes fetched before the first failed fetch in every case.
+---
+ FEXCore/Source/Interface/Core/Frontend.cpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/FEXCore/Source/Interface/Core/Frontend.cpp b/FEXCore/Source/Interface/Core/Frontend.cpp
+index 83feea7f7..04824dd85 100644
+--- a/FEXCore/Source/Interface/Core/Frontend.cpp
++++ b/FEXCore/Source/Interface/Core/Frontend.cpp
+@@ -1154,6 +1154,10 @@ Decoder::DecodedBlockStatus Decoder::DecodeInstruction(uint64_t PC) {
+     // A decode error can be caused by substituting zero for an inaccessible
+     // instruction byte, so the instruction fetch fault takes priority.
+     if (HitNonExecutableRange) {
++      // InstSize is only set when the decode ran to its end. A decode that stopped early on the substituted zero
++      // left it at 0, and the fetch fault was then reported at the first byte of the instruction instead of the
++      // first byte that could not be fetched. InstructionSize stops advancing at that byte.
++      DecodeInst->InstSize = InstructionSize;
+       return DecodeInst->InstSize ? DecodedBlockStatus::PARTIAL_DECODE_INST : DecodedBlockStatus::NOEXEC_INST;
+     }
+ 
+-- 
+2.43.0
+
