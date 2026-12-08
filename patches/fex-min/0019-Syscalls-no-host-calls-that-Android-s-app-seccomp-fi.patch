@@ -1,0 +1,255 @@
+From 94a8dc30975c76875469a96ad4150295dd18cb4f Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Tue, 8 Dec 2026 20:55:18 +0530
+Subject: [PATCH 19/20] Syscalls: no host calls that Android's app seccomp
+ filter kills
+
+An Android app process started by zygote runs under a seccomp filter that raises SIGSYS for a system call outside its list, where a kernel without the call returns ENOSYS. FEX forwarded several such calls, so it died on its first RootFS open (openat2), at the guest's first thread (set_robust_list), and when X11 tried MIT-SHM (shmget). Some devices ship without the filter, which is why this did not show earlier.
+
+HostFiltersSyscalls() reads the Seccomp field of /proc/self/status once (FEX_HOSTSECCOMP=0/1 overrides it). Without a filter nothing changes. With one:
+- RootFS opens in FileManager::Open and ::Openat use openat instead of openat2, and GetEmulatedFDPath follows symlinks inside the RootFS for them. Both are what FEX did before it used RESOLVE_IN_ROOT.
+- The guest gets ENOSYS for the forwarded calls that the filter does not have on some release from Android 13 to 16 (bionic's SECCOMP_ALLOWLIST/BLOCKLIST files): SysV IPC (shm*, sem*, msg*, and ipc for 32-bit guests), set_robust_list, get_robust_list, openat2, faccessat2, fchmodat2, clone3, epoll_pwait2, futex_waitv, kcmp, cachestat, POSIX message queues, protection keys, the memory policy calls, and the rest of the two tables. glibc and Wine fall back to the older call or go without. The kernel then does not release robust mutexes of a dying thread.
+- A 64-bit guest's accept goes out as accept4 with no flags.
+
+Not covered: the calls that change user or group ids, the mount calls and the clock-setting calls, which the filter also kills.
+
+Built for bionic with NDK 27.3. Not run under a filter: the test devices have none.
+---
+ .../LinuxSyscalls/FileManagement.cpp          | 17 +++++--
+ .../LinuxEmulation/LinuxSyscalls/Syscalls.cpp | 46 +++++++++++++++++++
+ .../LinuxEmulation/LinuxSyscalls/Syscalls.h   | 10 ++++
+ .../LinuxSyscalls/Syscalls/Passthrough.cpp    | 10 +++-
+ .../LinuxSyscalls/x32/Syscalls.cpp            | 19 ++++++++
+ .../LinuxSyscalls/x64/Syscalls.cpp            | 19 ++++++++
+ 6 files changed, 116 insertions(+), 5 deletions(-)
+
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
+index bbef8e5..cb4e3cb 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
+@@ -660,6 +660,15 @@ bool FileManager::ReplaceEmuFd(int fd, int flags, uint32_t mode) {
+   return true;
+ }
+ 
++// Opens a path below a RootFS directory fd. Where the host filter has no openat2 this is a plain openat, as before FEX
++// used RESOLVE_IN_ROOT: the callers then have GetEmulatedFDPath follow symlinks inside the RootFS, as they did then.
++static int OpenInRootFS(int dirfd, const char* pathname, FEX::HLE::open_how* how) {
++  if (FEX::HLE::HostFiltersSyscalls()) {
++    return ::syscall(SYSCALL_DEF(openat), dirfd, pathname, how->flags, how->mode);
++  }
++  return ::syscall(SYSCALL_DEF(openat2), dirfd, pathname, how, sizeof(*how));
++}
++
+ uint64_t FileManager::Open(const char* pathname, int flags, uint32_t mode) {
+   auto NewPath = GetSelf(pathname);
+   const char* SelfPath = NewPath ? NewPath->data() : nullptr;
+@@ -667,14 +676,14 @@ uint64_t FileManager::Open(const char* pathname, int flags, uint32_t mode) {
+ 
+   if (!ShouldSkipOpenInEmu(flags)) {
+     FDPathTmpData TmpFilename;
+-    auto Path = GetEmulatedFDPath(AT_FDCWD, SelfPath, false, TmpFilename);
++    auto Path = GetEmulatedFDPath(AT_FDCWD, SelfPath, FEX::HLE::HostFiltersSyscalls(), TmpFilename);
+     if (Path.FD != -1) {
+       FEX::HLE::open_how how = {
+         .flags = (uint64_t)flags,
+         .mode = (flags & (O_CREAT | O_TMPFILE)) ? mode & 07777 : 0, // openat2() is stricter about this
+         .resolve = (Path.FD == AT_FDCWD) ? 0u : RESOLVE_IN_ROOT,    // AT_FDCWD means it's a thunk and not via RootFS
+       };
+-      fd = ::syscall(SYSCALL_DEF(openat2), Path.FD, Path.Path, &how, sizeof(how));
++      fd = OpenInRootFS(Path.FD, Path.Path, &how);
+ 
+       if (fd == -1 && errno == EXDEV) {
+         // This means a magic symlink (/proc/foo) was involved. In this case we
+@@ -992,14 +1001,14 @@ uint64_t FileManager::Openat([[maybe_unused]] int dirfs, const char* pathname, i
+ 
+   if (!ShouldSkipOpenInEmu(flags)) {
+     FDPathTmpData TmpFilename;
+-    auto Path = GetEmulatedFDPath(dirfs, SelfPath, false, TmpFilename);
++    auto Path = GetEmulatedFDPath(dirfs, SelfPath, FEX::HLE::HostFiltersSyscalls(), TmpFilename);
+     if (Path.FD != -1) {
+       FEX::HLE::open_how how = {
+         .flags = (uint64_t)flags,
+         .mode = (flags & (O_CREAT | O_TMPFILE)) ? mode & 07777 : 0, // openat2() is stricter about this,
+         .resolve = (Path.FD == AT_FDCWD) ? 0u : RESOLVE_IN_ROOT,    // AT_FDCWD means it's a thunk and not via RootFS
+       };
+-      fd = ::syscall(SYSCALL_DEF(openat2), Path.FD, Path.Path, &how, sizeof(how));
++      fd = OpenInRootFS(Path.FD, Path.Path, &how);
+       if (fd == -1 && errno == EXDEV) {
+         // This means a magic symlink (/proc/foo) was involved. In this case we
+         // just punt and do the access without RESOLVE_IN_ROOT.
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+index 5d2b321..a6e240b 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.cpp
+@@ -1296,6 +1296,52 @@ uint64_t UnimplementedSyscallSafe(FEXCore::Core::CpuStateFrame* Frame, uint64_t
+   return -ENOSYS;
+ }
+ 
++bool HostFiltersSyscalls() {
++#ifdef __ANDROID__
++  static const bool Filtered = [] {
++    if (const char* Override = getenv("FEX_HOSTSECCOMP"); Override && (*Override == '0' || *Override == '1')) {
++      return *Override == '1';
++    }
++
++    // zygote installs the app filter in every app process and it is inherited across fork and exec.
++    // Some devices ship without it: nothing changes there.
++    char Status[4096];
++    int FD = ::open("/proc/self/status", O_RDONLY | O_CLOEXEC);
++    if (FD == -1) {
++      return false;
++    }
++    ssize_t Size = ::read(FD, Status, sizeof(Status) - 1);
++    ::close(FD);
++    if (Size <= 0) {
++      return false;
++    }
++    Status[Size] = 0;
++
++    const char* Field = strstr(Status, "\nSeccomp:");
++    if (!Field) {
++      return false;
++    }
++    Field += strlen("\nSeccomp:");
++    while (*Field == ' ' || *Field == '\t') {
++      ++Field;
++    }
++    return *Field != '0';
++  }();
++  return Filtered;
++#else
++  return false;
++#endif
++}
++
++void SyscallHandler::ReportHostFilteredSyscalls(std::span<const int> GuestSyscalls) {
++  if (!HostFiltersSyscalls()) {
++    return;
++  }
++  for (int Syscall : GuestSyscalls) {
++    Definitions[Syscall].Ptr = reinterpret_cast<void*>(&UnimplementedSyscallSafe);
++  }
++}
++
+ void SyscallHandler::LockBeforeFork(FEXCore::Core::InternalThreadState* Thread) {
+   while (true) {
+     TM.LockBeforeFork();
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h
+index ef78169..a07b79e 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls.h
+@@ -32,6 +32,7 @@ $end_info$
+ #include <FEXCore/fextl/string.h>
+ #include <FEXCore/fextl/vector.h>
+ 
++#include <span>
+ #include <mutex>
+ #include <shared_mutex>
+ 
+@@ -94,6 +95,10 @@ void RegisterStubs(FEX::HLE::SyscallHandler* Handler);
+ uint64_t UnimplementedSyscall(FEXCore::Core::CpuStateFrame* Frame, uint64_t SyscallNumber);
+ uint64_t UnimplementedSyscallSafe(FEXCore::Core::CpuStateFrame* Frame, uint64_t SyscallNumber);
+ 
++// True when FEX itself runs under a seccomp filter that kills the process on a system call outside its list, instead of
++// returning an error: an Android app process started by zygote. FEX_HOSTSECCOMP=0/1 overrides the detection.
++bool HostFiltersSyscalls();
++
+ struct ExecveAtArgs {
+   int dirfd;
+   int flags;
+@@ -164,6 +169,11 @@ public:
+ #endif
+   };
+ 
++  // Android's app seccomp filter (bionic's SECCOMP_ALLOWLIST/BLOCKLIST files, Android 13 to 16) raises SIGSYS for these host
++  // system calls, which FEX otherwise forwards. Under that filter the guest gets ENOSYS: glibc and Wine then use the older
++  // call or go without, as on a kernel that does not have the call.
++  void ReportHostFilteredSyscalls(std::span<const int> GuestSyscalls);
++
+   const SyscallFunctionDefinition* GetDefinition(uint64_t Syscall) {
+     return &Definitions.at(Syscall);
+   }
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Passthrough.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Passthrough.cpp
+index 42b3364..69d7161 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Passthrough.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/Syscalls/Passthrough.cpp
+@@ -479,7 +479,15 @@ namespace x64 {
+     REGISTER_SYSCALL_IMPL_X64(getitimer, SyscallPassthrough2<SYSCALL_DEF(getitimer)>);
+     REGISTER_SYSCALL_IMPL_X64(setitimer, SyscallPassthrough3<SYSCALL_DEF(setitimer)>);
+     REGISTER_SYSCALL_IMPL_X64(sendfile, SyscallPassthrough4<SYSCALL_DEF(sendfile)>);
+-    REGISTER_SYSCALL_IMPL_X64(accept, SyscallPassthrough3<SYSCALL_DEF(accept)>);
++    if (FEX::HLE::HostFiltersSyscalls()) {
++      // The filter has accept4 only.
++      REGISTER_SYSCALL_IMPL_X64(accept, [](FEXCore::Core::CpuStateFrame* Frame, int sockfd, struct sockaddr* addr, socklen_t* addrlen) -> uint64_t {
++        uint64_t Result = ::syscall(SYSCALL_DEF(accept4), sockfd, addr, addrlen, 0);
++        SYSCALL_ERRNO();
++      });
++    } else {
++      REGISTER_SYSCALL_IMPL_X64(accept, SyscallPassthrough3<SYSCALL_DEF(accept)>);
++    }
+     REGISTER_SYSCALL_IMPL_X64(sendmsg, SyscallPassthrough3<SYSCALL_DEF(sendmsg)>);
+     REGISTER_SYSCALL_IMPL_X64(recvmsg, SyscallPassthrough3<SYSCALL_DEF(recvmsg)>);
+     REGISTER_SYSCALL_IMPL_X64(setsockopt, SyscallPassthrough5<SYSCALL_DEF(setsockopt)>);
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/x32/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/x32/Syscalls.cpp
+index 7cea283..2745381 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/x32/Syscalls.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/x32/Syscalls.cpp
+@@ -64,6 +64,25 @@ void x32SyscallHandler::RegisterSyscallHandlers() {
+   FEX::HLE::x32::RegisterTimer(this);
+   FEX::HLE::x32::RegisterPassthrough(this);
+ 
++  static constexpr int HostFiltered[] = {
++    SYSCALL_x86_ipc,    SYSCALL_x86_semget, SYSCALL_x86_semctl,            SYSCALL_x86_shmget,          SYSCALL_x86_shmctl,
++    SYSCALL_x86_shmat,  SYSCALL_x86_shmdt,  SYSCALL_x86_msgget,            SYSCALL_x86_msgsnd,          SYSCALL_x86_msgrcv,
++    SYSCALL_x86_msgctl, SYSCALL_x86_semtimedop_time64, SYSCALL_x86_get_robust_list, SYSCALL_x86_openat2, SYSCALL_x86_faccessat2,
++    SYSCALL_x86_clone3, SYSCALL_x86_epoll_pwait2,      SYSCALL_x86_futex_waitv,     SYSCALL_x86_kcmp,
++    SYSCALL_x86_fchmodat2, SYSCALL_x86_cachestat, SYSCALL_x86_mq_open, SYSCALL_x86_mq_unlink, SYSCALL_x86_mq_notify,
++    SYSCALL_x86_mq_getsetattr, SYSCALL_x86_pkey_alloc, SYSCALL_x86_pkey_free, SYSCALL_x86_pkey_mprotect, SYSCALL_x86_mbind,
++    SYSCALL_x86_set_mempolicy, SYSCALL_x86_get_mempolicy, SYSCALL_x86_migrate_pages, SYSCALL_x86_move_pages,
++    SYSCALL_x86_set_mempolicy_home_node, SYSCALL_x86_memfd_secret, SYSCALL_x86_process_mrelease,
++    SYSCALL_x86_landlock_create_ruleset, SYSCALL_x86_landlock_add_rule, SYSCALL_x86_landlock_restrict_self,
++    SYSCALL_x86_quotactl_fd, SYSCALL_x86_name_to_handle_at, SYSCALL_x86_open_by_handle_at, SYSCALL_x86_fanotify_init,
++    SYSCALL_x86_fanotify_mark, SYSCALL_x86_add_key, SYSCALL_x86_request_key, SYSCALL_x86_keyctl, SYSCALL_x86_remap_file_pages,
++    SYSCALL_x86_mq_timedsend, SYSCALL_x86_mq_timedreceive, SYSCALL_x86_io_pgetevents, SYSCALL_x86_mq_timedsend_time64,
++    SYSCALL_x86_mq_timedreceive_time64, SYSCALL_x86_io_pgetevents_time64,
++    SYSCALL_x86_futex_wake, SYSCALL_x86_futex_wait, SYSCALL_x86_futex_requeue, SYSCALL_x86_statmount, SYSCALL_x86_listmount,
++    SYSCALL_x86_lsm_get_self_attr, SYSCALL_x86_lsm_set_self_attr, SYSCALL_x86_lsm_list_modules, SYSCALL_x86_mseal,
++  };
++  ReportHostFilteredSyscalls(HostFiltered);
++
+ #if PRINT_MISSING_SYSCALLS
+   for (auto& Syscall : SyscallNames) {
+     if (Definitions[Syscall.first].Ptr == reinterpret_cast<void*>(&UnimplementedSyscall)) {
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/x64/Syscalls.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/x64/Syscalls.cpp
+index 5b69a5d..da89220 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/x64/Syscalls.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/x64/Syscalls.cpp
+@@ -59,6 +59,25 @@ void x64SyscallHandler::RegisterSyscallHandlers() {
+   };
+   std::fill(Definitions.begin() + SYSCALL_GAP_BEGIN, Definitions.begin() + SYSCALL_GAP_END, InvalidSyscall);
+ 
++  static constexpr int HostFiltered[] = {
++    SYSCALL_x64_shmget,          SYSCALL_x64_shmat,           SYSCALL_x64_shmctl,       SYSCALL_x64_shmdt,
++    SYSCALL_x64_semget,          SYSCALL_x64_semop,           SYSCALL_x64_semctl,       SYSCALL_x64_semtimedop,
++    SYSCALL_x64_msgget,          SYSCALL_x64_msgsnd,          SYSCALL_x64_msgrcv,       SYSCALL_x64_msgctl,
++    SYSCALL_x64_set_robust_list, SYSCALL_x64_get_robust_list, SYSCALL_x64_openat2,      SYSCALL_x64_faccessat2,
++    SYSCALL_x64_clone3,          SYSCALL_x64_epoll_pwait2,    SYSCALL_x64_futex_waitv,  SYSCALL_x64_kcmp,
++    SYSCALL_x64_fchmodat2, SYSCALL_x64_cachestat, SYSCALL_x64_mq_open, SYSCALL_x64_mq_unlink, SYSCALL_x64_mq_notify,
++    SYSCALL_x64_mq_getsetattr, SYSCALL_x64_pkey_alloc, SYSCALL_x64_pkey_free, SYSCALL_x64_pkey_mprotect, SYSCALL_x64_mbind,
++    SYSCALL_x64_set_mempolicy, SYSCALL_x64_get_mempolicy, SYSCALL_x64_migrate_pages, SYSCALL_x64_move_pages,
++    SYSCALL_x64_set_mempolicy_home_node, SYSCALL_x64_memfd_secret, SYSCALL_x64_process_mrelease,
++    SYSCALL_x64_landlock_create_ruleset, SYSCALL_x64_landlock_add_rule, SYSCALL_x64_landlock_restrict_self,
++    SYSCALL_x64_quotactl_fd, SYSCALL_x64_name_to_handle_at, SYSCALL_x64_open_by_handle_at, SYSCALL_x64_fanotify_init,
++    SYSCALL_x64_fanotify_mark, SYSCALL_x64_add_key, SYSCALL_x64_request_key, SYSCALL_x64_keyctl, SYSCALL_x64_remap_file_pages,
++    SYSCALL_x64_mq_timedsend, SYSCALL_x64_mq_timedreceive, SYSCALL_x64_io_pgetevents,
++    SYSCALL_x64_futex_wake, SYSCALL_x64_futex_wait, SYSCALL_x64_futex_requeue, SYSCALL_x64_statmount, SYSCALL_x64_listmount,
++    SYSCALL_x64_lsm_get_self_attr, SYSCALL_x64_lsm_set_self_attr, SYSCALL_x64_lsm_list_modules, SYSCALL_x64_mseal,
++  };
++  ReportHostFilteredSyscalls(HostFiltered);
++
+ #if PRINT_MISSING_SYSCALLS
+   for (auto& Syscall : SyscallNames) {
+     if (Definitions[Syscall.first].Ptr == reinterpret_cast<void*>(&UnimplementedSyscall)) {
+-- 
+2.43.0
+
