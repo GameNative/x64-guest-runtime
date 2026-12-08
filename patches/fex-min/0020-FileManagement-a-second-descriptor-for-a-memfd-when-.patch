@@ -1,0 +1,141 @@
+From 9c336594a47285e7de05a6cfc22f52c28644e7be Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Tue, 8 Dec 2026 21:02:28 +0530
+Subject: [PATCH 20/20] FileManagement: a second descriptor for a memfd when
+ the host refuses the open
+
+A guest that writes a library into a memfd and loads it with dlopen("/proc/self/fd/N") needs the open of that link to work. Android's SELinux policy gives an app no `open` on its own memfds (appdomain_tmpfs), so the open fails with EACCES and the load with it.
+
+When a read-only open of /proc/self/fd/N, /proc/thread-self/fd/N, /proc/<own pid>/fd/N or /dev/fd/N fails with EACCES and N is a memfd, FileManager::Open, ::Openat and ::Openat2 now return a duplicate of N, rewound to offset 0. The file stays the same memfd, with its name in /proc/self/maps and its seals. Differences from a real open: the duplicate shares the file offset with N (N is rewound too) and keeps N's access mode.
+
+Nothing changes where the open succeeds. FEX_MEMFDREOPEN=1 takes the new path without trying the open, for tests on such a host.
+
+Built for bionic with NDK 27.3. Not run: the test devices do not enforce SELinux. The policy's app_domain macro allows execute and map on appdomain_tmpfs files, so the executable mapping of the memfd is not expected to be refused.
+---
+ .../LinuxSyscalls/FileManagement.cpp          | 82 ++++++++++++++++++-
+ 1 file changed, 79 insertions(+), 3 deletions(-)
+
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
+index cb4e3cb..9b833af 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/FileManagement.cpp
+@@ -35,6 +35,7 @@ $end_info$
+ #include <fcntl.h>
+ #include <filesystem>
+ #include <optional>
++#include <string_view>
+ #include <stdio.h>
+ #include <sys/stat.h>
+ #include <sys/statfs.h>
+@@ -660,6 +661,81 @@ bool FileManager::ReplaceEmuFd(int fd, int flags, uint32_t mode) {
+   return true;
+ }
+ 
++// A guest opens /proc/self/fd/N to get a second descriptor for a memfd, e.g. to dlopen a library it wrote into one.
++// Android's SELinux policy gives an app no `open` on its own memfds (appdomain_tmpfs), so the open fails with EACCES.
++// Returns the fd number when `pathname` names a memfd of this process through one of the fd links, else -1.
++static int MemFDFromFDLink(const char* pathname) {
++  if (!pathname) {
++    return -1;
++  }
++
++  const char* Number {};
++  char OwnPrefix[32];
++  snprintf(OwnPrefix, sizeof(OwnPrefix), "/proc/%d/fd/", ::getpid());
++  for (const char* Prefix : {"/proc/self/fd/", "/proc/thread-self/fd/", "/dev/fd/", static_cast<const char*>(OwnPrefix)}) {
++    const size_t Size = strlen(Prefix);
++    if (strncmp(pathname, Prefix, Size) == 0) {
++      Number = pathname + Size;
++      break;
++    }
++  }
++  if (!Number || *Number < '0' || *Number > '9') {
++    return -1;
++  }
++
++  char* End {};
++  const long FD = strtol(Number, &End, 10);
++  if (*End != '\0' || FD < 0 || FD > INT32_MAX) {
++    return -1;
++  }
++
++  char Link[32];
++  char Target[16];
++  snprintf(Link, sizeof(Link), "/proc/self/fd/%ld", FD);
++  const ssize_t Size = ::readlink(Link, Target, sizeof(Target));
++  constexpr std::string_view MemFDPrefix = "/memfd:";
++  if (Size < static_cast<ssize_t>(MemFDPrefix.size()) || std::string_view(Target, MemFDPrefix.size()) != MemFDPrefix) {
++    return -1;
++  }
++  return FD;
++}
++
++// Stands in for a read-only open of a memfd through its fd link that the host refused: a duplicate of the descriptor,
++// rewound. Unlike a real open it shares the file offset with the original (which is rewound with it) and keeps its access
++// mode. The file itself stays the same memfd, with its name and seals. FEX_MEMFDREOPEN=1 takes this path without trying the
++// open, for tests on a host that allows the open.
++static int ReopenMemFD(const char* pathname, uint64_t flags, int fd) {
++  static const bool Always = [] {
++    const char* Env = getenv("FEX_MEMFDREOPEN");
++    return Env && *Env == '1';
++  }();
++
++  const int SavedErrno = errno;
++  if (fd == -1 ? SavedErrno != EACCES : !Always) {
++    return fd;
++  }
++  if ((flags & O_ACCMODE) != O_RDONLY || (flags & (O_TRUNC | O_CREAT | O_DIRECTORY | O_PATH | O_TMPFILE))) {
++    return fd;
++  }
++
++  const int MemFD = MemFDFromFDLink(pathname);
++  if (MemFD == -1) {
++    errno = SavedErrno;
++    return fd;
++  }
++
++  const int NewFD = ::fcntl(MemFD, (flags & O_CLOEXEC) ? F_DUPFD_CLOEXEC : F_DUPFD, 0);
++  if (NewFD == -1) {
++    errno = SavedErrno;
++    return fd;
++  }
++  ::lseek(NewFD, 0, SEEK_SET);
++  if (fd != -1) {
++    ::close(fd);
++  }
++  return NewFD;
++}
++
+ // Opens a path below a RootFS directory fd. Where the host filter has no openat2 this is a plain openat, as before FEX
+ // used RESOLVE_IN_ROOT: the callers then have GetEmulatedFDPath follow symlinks inside the RootFS, as they did then.
+ static int OpenInRootFS(int dirfd, const char* pathname, FEX::HLE::open_how* how) {
+@@ -702,7 +778,7 @@ uint64_t FileManager::Open(const char* pathname, int flags, uint32_t mode) {
+     fd = ::open(SelfPath, flags, mode);
+   }
+ 
+-  return fd;
++  return ReopenMemFD(SelfPath, flags, fd);
+ }
+ 
+ uint64_t FileManager::Close(int fd) {
+@@ -1026,7 +1102,7 @@ uint64_t FileManager::Openat([[maybe_unused]] int dirfs, const char* pathname, i
+     fd = ::syscall(SYSCALL_DEF(openat), dirfs, SelfPath, flags, mode);
+   }
+ 
+-  return fd;
++  return ReopenMemFD(SelfPath, flags, fd);
+ }
+ 
+ uint64_t FileManager::Openat2(int dirfs, const char* pathname, FEX::HLE::open_how* how, size_t usize) {
+@@ -1062,7 +1138,7 @@ uint64_t FileManager::Openat2(int dirfs, const char* pathname, FEX::HLE::open_ho
+     fd = ::syscall(SYSCALL_DEF(openat2), dirfs, SelfPath, how, usize);
+   }
+ 
+-  return fd;
++  return ReopenMemFD(SelfPath, how->flags, fd);
+ }
+ 
+ uint64_t FileManager::Statx(int dirfd, const char* pathname, int flags, uint32_t mask, struct statx* statxbuf) {
+-- 
+2.43.0
+
