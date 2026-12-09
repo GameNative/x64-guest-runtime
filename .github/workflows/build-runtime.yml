@@ -15,6 +15,7 @@ on:
       - scripts/fex/bionic-build.sh
       - patches/fex-min/*.patch
       - patches/fex-owner/**
+      - patches/fex-rpmalloc/*.patch
       - native-vulkan-bridge/src/**
       - overlay-src/**
       - parent-src/**

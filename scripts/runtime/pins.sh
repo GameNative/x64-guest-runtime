@@ -5,7 +5,8 @@ NDK_VERSION=27.3.13750724
 NDK_URL=https://dl.google.com/android/repository/android-ndk-r27d-linux.zip
 NDK_SHA256=601246087a682d1944e1e16dd85bc6e49560fe8b6d61255be2829178c8ed15d9
 
-# FEX: the StonkGuy fork at tag eac-2611.1, then patches/fex-min/00*.patch, then patches/fex-owner/*.patch.
+# FEX: the StonkGuy fork at tag eac-2611.1, then patches/fex-min/00*.patch, then patches/fex-owner/*.patch; its
+# External/rpmalloc submodule gets patches/fex-rpmalloc/*.patch.
 FEX_REPO=https://github.com/StonkGuy/FEX
 FEX_TAG=eac-2611.1
 FEX_COMMIT=ca1beb465ff625fc1cf223918a9b03af537a0f4a
