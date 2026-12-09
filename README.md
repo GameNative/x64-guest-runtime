@@ -25,6 +25,7 @@ The x86-64 Wine itself is not in this archive. It comes from [GameNative/proton-
   - Fault and signal fixes in the JIT.
 - `patches/fex-min/debug/`: optional print-only logs (system calls, CPUID, alias counters). The build does not apply them.
 - `patches/fex-owner/`: one more FEX patch, applied last.
+- `patches/fex-rpmalloc/`: patches for FEX's allocator submodule (`External/rpmalloc`).
 - `native-vulkan-bridge/src/`: the Vulkan bridge. The guest side replaces `libvulkan.so.1`; the host side loads the container's Vulkan loader.
 - `parent-src/`, `overlay-src/`: the parent process and the overlay library. `SOURCE` in each folder gives the origin and the build flags.
 - `scripts/build-runtime-archive.sh`: the build, in steps. `scripts/runtime/pins.sh` and `scripts/runtime/rootfs-packages.txt` pin every external input.
@@ -69,7 +70,7 @@ The x86-64 Wine itself is not in this archive. It comes from [GameNative/proton-
 
 ## Change the content
 
-- A FEX change is a new numbered patch in `patches/fex-min/`. Do not edit an applied patch for an unrelated change.
+- A FEX change is a new numbered patch in `patches/fex-min/`. Do not edit an applied patch for an unrelated change. A change to `External/rpmalloc` goes into `patches/fex-rpmalloc/`.
 - A new FEX base is a change to `FEX_TAG` and `FEX_COMMIT` in `scripts/runtime/pins.sh`. Rebase the series on it.
 - A path added to or removed from the archive is a change to `runtime-archive.paths` in the same pull request.
 - A change to the overlay library goes into the app repository first. Then refresh `overlay-src/` and its `SOURCE`.

@@ -1,0 +1,181 @@
+From 076e44198ba7504bb7fb44a7488caa272972530e Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Wed, 9 Dec 2026 15:55:27 +0530
+Subject: [PATCH] LookupCache: grow the block backing on demand below 47-bit
+ hosts
+
+Each thread's lookup cache reserved 272 MiB of address space: a 128 MiB
+L2 table (one pointer per page of a 64 GiB guest range), 128 MiB of
+block backing and 16 MiB of L1. x86-64 processes with a few hundred
+threads exhaust a 39-bit address space.
+
+On a host below 47-bit VA, a 64-bit guest's L2 table covers 4 GiB as a
+32-bit guest's does (8 MiB; entries are checked against the full guest
+address, so pages 4 GiB apart only share a slot), and the block backing
+is mapped in 4 MiB chunks as the thread needs it, up to the same
+128 MiB limit. A thread that runs little code costs 28 MiB instead of
+272 MiB. Hosts with 47 or more bits are unchanged.
+---
+ FEXCore/Source/Interface/Core/Core.cpp        |  8 ++++
+ FEXCore/Source/Interface/Core/LookupCache.cpp | 38 ++++++++++++++++---
+ FEXCore/Source/Interface/Core/LookupCache.h   | 19 ++++++++++
+ 3 files changed, 59 insertions(+), 6 deletions(-)
+
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+index cc103f8..ae3acae 100644
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -88,6 +88,14 @@ ContextImpl::ContextImpl(const FEXCore::HostFeatures& Features)
+     // When operating in 32-bit mode, the virtual memory we care about is only the lower 32-bits.
+     Config.VirtualMemSize = 1ULL << 32;
+   }
++#ifndef _WIN32
++  else if (FEXCore::Allocator::GetHostVABits() < 47) {
++    // Each thread's L2 lookup table has one pointer per page of this size. On a host with a 39-bit address space, 64 GiB
++    // (128 MiB of table per thread) runs the process out of address space after a few hundred threads. The table already
++    // checks the full guest address, so a smaller one only lets pages 4 GiB apart share an entry.
++    Config.VirtualMemSize = 1ULL << 32;
++  }
++#endif
+ 
+   if (Config.BlockJITNaming() || Config.GlobalJITNaming() || Config.LibraryJITNaming()) {
+     // Only initialize symbols file if enabled. Ensures we don't pollute /tmp with empty files.
+diff --git a/FEXCore/Source/Interface/Core/LookupCache.cpp b/FEXCore/Source/Interface/Core/LookupCache.cpp
+index 0b23030..76ca518 100644
+--- a/FEXCore/Source/Interface/Core/LookupCache.cpp
++++ b/FEXCore/Source/Interface/Core/LookupCache.cpp
+@@ -24,7 +24,13 @@ GuestToHostMap::GuestToHostMap()
+ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
+   : ctx {CTX} {
+ 
+-  TotalCacheSize = ctx->Config.VirtualMemSize / FEXCore::Utils::FEX_PAGE_SIZE * 8 + CODE_SIZE + MAX_L1_SIZE;
++  // On a host with a 39-bit address space, reserving all of CODE_SIZE for every thread runs the process out of address space
++  // after a few hundred threads. Map the backing in chunks as the thread needs it instead.
++#ifndef _WIN32
++  GrowBacking = FEXCore::Allocator::GetHostVABits() < 47;
++#endif
++  const size_t BackingSize = GrowBacking ? 0 : CODE_SIZE;
++  TotalCacheSize = ctx->Config.VirtualMemSize / FEXCore::Utils::FEX_PAGE_SIZE * 8 + BackingSize + MAX_L1_SIZE;
+ 
+   // Block cache ends up looking like this
+   // PageMemoryMap[VirtualMemoryRegion >> 12]
+@@ -44,8 +50,7 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
+   // Disable THP on the Lookup cache.
+   FEXCore::Allocator::VirtualTHPControl(reinterpret_cast<const void*>(PagePointer), TotalCacheSize, FEXCore::Allocator::THPControl::Disable);
+ 
+-  FEXCore::Allocator::VirtualName("FEXMem_Lookup", reinterpret_cast<void*>(PagePointer),
+-                                  ctx->Config.VirtualMemSize / FEXCore::Utils::FEX_PAGE_SIZE * 8 + CODE_SIZE);
++  FEXCore::Allocator::VirtualName("FEXMem_Lookup", reinterpret_cast<void*>(PagePointer), TotalCacheSize - MAX_L1_SIZE);
+   CTX->SyscallHandler->MarkOvercommitRange(PagePointer, TotalCacheSize);
+ 
+   // Allocate our memory backing our pages
+@@ -56,7 +61,7 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
+   PageMemory = PagePointer + ctx->Config.VirtualMemSize / FEXCore::Utils::FEX_PAGE_SIZE * 8;
+ 
+   // L1 Cache
+-  L1Pointer = PageMemory + CODE_SIZE;
++  L1Pointer = PageMemory + BackingSize;
+   FEXCore::Allocator::VirtualName("FEXMem_Lookup_L1", reinterpret_cast<void*>(L1Pointer), MAX_L1_SIZE);
+ 
+   VirtualMemSize = ctx->Config.VirtualMemSize;
+@@ -73,6 +78,10 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
+ LookupCache::~LookupCache() {
+   FEXCore::Allocator::VirtualFree(reinterpret_cast<void*>(PagePointer), TotalCacheSize);
+   ctx->SyscallHandler->UnmarkOvercommitRange(PagePointer, TotalCacheSize);
++  for (auto Chunk : BackingChunks) {
++    FEXCore::Allocator::VirtualFree(reinterpret_cast<void*>(Chunk), BACKING_CHUNK_SIZE);
++    ctx->SyscallHandler->UnmarkOvercommitRange(Chunk, BACKING_CHUNK_SIZE);
++  }
+ 
+   // No need to free BlockLinks map.
+   // These will get freed when their memory allocators are deallocated.
+@@ -81,15 +90,32 @@ LookupCache::~LookupCache() {
+ void LookupCache::ClearL2Cache(const FEXCore::LookupCacheBaseLockToken& lk) {
+   // Clear out the page memory
+   // PagePointer and PageMemory are sequential with each other. Clear both at once.
+-  FEXCore::Allocator::VirtualDontNeed(reinterpret_cast<void*>(PagePointer),
+-                                      ctx->Config.VirtualMemSize / FEXCore::Utils::FEX_PAGE_SIZE * 8 + CODE_SIZE, false);
++  FEXCore::Allocator::VirtualDontNeed(reinterpret_cast<void*>(PagePointer), TotalCacheSize - MAX_L1_SIZE, false);
++  for (auto Chunk : BackingChunks) {
++    FEXCore::Allocator::VirtualDontNeed(reinterpret_cast<void*>(Chunk), BACKING_CHUNK_SIZE, false);
++  }
+   AllocateOffset = 0;
+ }
+ 
++bool LookupCache::AllocateBackingChunk() {
++  auto Chunk = FEXCore::Allocator::VirtualAlloc(BACKING_CHUNK_SIZE, false, false);
++  if (Chunk == reinterpret_cast<void*>(-1) || !Chunk) {
++    return false;
++  }
++  FEXCore::Allocator::VirtualTHPControl(Chunk, BACKING_CHUNK_SIZE, FEXCore::Allocator::THPControl::Disable);
++  FEXCore::Allocator::VirtualName("FEXMem_Lookup", Chunk, BACKING_CHUNK_SIZE);
++  ctx->SyscallHandler->MarkOvercommitRange(reinterpret_cast<uintptr_t>(Chunk), BACKING_CHUNK_SIZE);
++  BackingChunks.push_back(reinterpret_cast<uintptr_t>(Chunk));
++  return true;
++}
++
+ void LookupCache::ClearThreadLocalCaches(const LookupCacheWriteLockToken&) {
+   // TODO: Preserve code cache entries?
+   // Clear L1 and L2 by clearing the full cache.
+   FEXCore::Allocator::VirtualDontNeed(reinterpret_cast<void*>(PagePointer), TotalCacheSize, false);
++  for (auto Chunk : BackingChunks) {
++    FEXCore::Allocator::VirtualDontNeed(reinterpret_cast<void*>(Chunk), BACKING_CHUNK_SIZE, false);
++  }
+ 
+   // TODO: Rename this member to avoid confusion with code caching
+   CachedCodePages.clear();
+diff --git a/FEXCore/Source/Interface/Core/LookupCache.h b/FEXCore/Source/Interface/Core/LookupCache.h
+index 2b0d2f2..6254758 100644
+--- a/FEXCore/Source/Interface/Core/LookupCache.h
++++ b/FEXCore/Source/Interface/Core/LookupCache.h
+@@ -458,6 +458,10 @@ private:
+         // Allocate one now if we can
+         uintptr_t NewPageBacking = AllocateBackingForPage();
+         if (!NewPageBacking) {
++          if (AllocateOffset == 0) {
++            // No backing could be mapped at all: leave the block to L1 and L3.
++            return;
++          }
+           // Couldn't allocate, clear L2 and retry
+           ClearL2Cache(lk);
+           CacheBlockMapping(FullAddress, Entry, false, lk);
+@@ -486,10 +490,21 @@ private:
+       return 0;
+     }
+ 
++    if (GrowBacking) {
++      const size_t Chunk = NewBase / BACKING_CHUNK_SIZE;
++      if (Chunk == BackingChunks.size() && !AllocateBackingChunk()) {
++        return 0;
++      }
++      AllocateOffset = NewEnd;
++      return BackingChunks[Chunk] + NewBase % BACKING_CHUNK_SIZE;
++    }
++
+     AllocateOffset = NewEnd;
+     return PageMemory + NewBase;
+   }
+ 
++  bool AllocateBackingChunk();
++
+   // Maps from a page index to all blocks in the page that have at some point been fetched into L1/L2
+   fextl::map<uint64_t, fextl::robin_set<uint64_t>> CachedCodePages;
+ 
+@@ -506,10 +521,14 @@ private:
+   constexpr static size_t MAX_L1_ENTRIES = 1 * 1024 * 1024; // Must be a power of 2
+ 
+   constexpr static size_t CODE_SIZE = 128 * 1024 * 1024;
++  // On a host below 47-bit VA the block backing is mapped in chunks of this size as the thread needs them, up to CODE_SIZE.
++  constexpr static size_t BACKING_CHUNK_SIZE = 4 * 1024 * 1024;
+   constexpr static size_t SIZE_PER_PAGE = FEXCore::Utils::FEX_PAGE_SIZE * sizeof(LookupCacheEntry);
+   constexpr static size_t MAX_L1_SIZE = MAX_L1_ENTRIES * sizeof(LookupCacheEntry);
+ 
+   size_t AllocateOffset {};
++  bool GrowBacking {};
++  fextl::vector<uintptr_t> BackingChunks;
+ 
+   FEXCore::Context::ContextImpl* ctx;
+   uint64_t VirtualMemSize {};
+-- 
+2.43.0
+

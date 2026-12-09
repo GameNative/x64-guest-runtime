@@ -43,7 +43,7 @@ step_ndk() {
 }
 
 step_fex() {
-  log "FEX $FEX_TAG + patches/fex-min + patches/fex-owner"
+  log "FEX $FEX_TAG + patches/fex-min + patches/fex-owner + patches/fex-rpmalloc"
   src=$WORK/fex-src
   rm -rf "$src" && git init -q "$src"
   git -C "$src" fetch -q --depth 1 "$FEX_REPO" "refs/tags/$FEX_TAG:refs/tags/$FEX_TAG"
@@ -54,6 +54,9 @@ step_fex() {
   GIT_COMMITTER_NAME=$FEX_PATCH_IDENT_NAME GIT_COMMITTER_EMAIL=$FEX_PATCH_IDENT_EMAIL GIT_COMMITTER_DATE=$FEX_PATCH_DATE \
     git -C "$src" -c user.name="$FEX_PATCH_IDENT_NAME" -c user.email="$FEX_PATCH_IDENT_EMAIL" am -q \
     "$REPO"/patches/fex-min/00*.patch "$REPO"/patches/fex-owner/*.patch
+  GIT_COMMITTER_NAME=$FEX_PATCH_IDENT_NAME GIT_COMMITTER_EMAIL=$FEX_PATCH_IDENT_EMAIL GIT_COMMITTER_DATE=$FEX_PATCH_DATE \
+    git -C "$src/External/rpmalloc" -c user.name="$FEX_PATCH_IDENT_NAME" -c user.email="$FEX_PATCH_IDENT_EMAIL" am -q \
+    "$REPO"/patches/fex-rpmalloc/*.patch
   git -C "$src" log --oneline "$FEX_COMMIT..HEAD"
   echo "FEX version: $(git -C "$src" describe --abbrev=7)"
   rm -rf "$WORK/fex-build"

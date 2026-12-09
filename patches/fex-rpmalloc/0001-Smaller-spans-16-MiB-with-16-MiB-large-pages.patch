@@ -1,0 +1,38 @@
+From 93181c2c6772020cbcb98f8d13bf3b0377e761c1 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Wed, 9 Dec 2026 15:55:20 +0530
+Subject: [PATCH] Smaller spans: 16 MiB, with 16 MiB large pages
+
+Every thread heap maps at least one span, and a span is mapped with as
+much again for its alignment. With 256 MiB spans each thread that
+allocates costs 512 MiB of address space, so x86-64 processes with a
+few hundred threads exhaust a 39-bit address space. 16 MiB spans cost
+32 MiB per thread. Large pages shrink to the span size; the largest
+large block (8 MiB) still fits.
+---
+ rpmalloc/rpmalloc.c | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/rpmalloc/rpmalloc.c b/rpmalloc/rpmalloc.c
+index a697ae9..92d1f59 100644
+--- a/rpmalloc/rpmalloc.c
++++ b/rpmalloc/rpmalloc.c
+@@ -181,11 +181,13 @@ madvise(caddr_t, size_t, int);
+ #define MEDIUM_PAGE_SIZE_SHIFT 22
+ #define MEDIUM_PAGE_SIZE (1 << MEDIUM_PAGE_SIZE_SHIFT)
+ #define MEDIUM_PAGE_MASK (~((uintptr_t)MEDIUM_PAGE_SIZE - 1))
+-#define LARGE_PAGE_SIZE_SHIFT 26
++#define LARGE_PAGE_SIZE_SHIFT 24
+ #define LARGE_PAGE_SIZE (1 << LARGE_PAGE_SIZE_SHIFT)
+ #define LARGE_PAGE_MASK (~((uintptr_t)LARGE_PAGE_SIZE - 1))
+ 
+-#define SPAN_SIZE (256 * 1024 * 1024)
++// Each thread heap maps at least one span, aligned to its size. 256 MiB spans ran a process on a host with a 39-bit
++// address space out of it after a few hundred threads.
++#define SPAN_SIZE (16 * 1024 * 1024)
+ #define SPAN_MASK (~((uintptr_t)(SPAN_SIZE - 1)))
+ 
+ ////////////
+-- 
+2.43.0
+
