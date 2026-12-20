@@ -1,0 +1,42 @@
+From e1e5db32837200ad260c430b03556aa1bbcd7630 Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Sun, 20 Dec 2026 20:10:00 +0530
+Subject: [PATCH] Syscalls: mprotect without host execute permission when the
+ host refuses it
+
+Android's SELinux policy gives an app no execmod permission on its own
+files. A private file mapping that was written cannot become executable
+afterwards, and mprotect fails with EACCES. Wine relocates a PE image
+that is not at its preferred base and then makes its code sections
+executable, so on such a device every relocated image had code that the
+guest could not run: the x86-64 process died at start with a stack
+overflow in the exception dispatcher.
+
+x86 code never runs from the guest mapping itself. When the host refuses
+PROT_EXEC with EACCES, GuestMprotect applies the same protection without
+it. The tracked protection stays the guest's.
+---
+ .../LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp   | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
+index 66c40ff..c10c338 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/SyscallsSMCTracking.cpp
+@@ -779,6 +779,13 @@ uint64_t SyscallHandler::GuestMprotect(FEXCore::Core::InternalThreadState* Threa
+     }
+ 
+     Result = ::mprotect(addr, len, prot);
++    if (Result == -1 && errno == EACCES && (prot & PROT_EXEC)) {
++      // The host can refuse execute permission that the guest is entitled to: Android's SELinux policy has no
++      // execmod for an app's own files, so a file mapping that was written (a relocated PE image) cannot become
++      // executable. x86 code never runs from the mapping itself, so the host pages need no execute permission. The
++      // tracked protection below stays the guest's, and that is what the JIT and the guest's /proc files use.
++      Result = ::mprotect(addr, len, (prot & ~PROT_EXEC) | PROT_READ);
++    }
+     if (Result == -1) {
+       return -errno;
+     }
+-- 
+2.43.0
+
