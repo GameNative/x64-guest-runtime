@@ -1,0 +1,309 @@
+From db6c519f0956f4734527d5885ae2b4f89ca06dfe Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Sun, 27 Dec 2026 20:10:00 +0530
+Subject: [PATCH] proc: list the guest's own page protections in its maps files
+
+The permission column of the emulated maps file was the host's. The host
+protection of a guest page is not always the one that the guest set: SMC
+detection write-protects pages with translated code, and a page has no
+execute permission when the host refused it. A guest that saves the
+protection it reads from /proc/self/maps and restores it after a patch
+then removed the execute permission from its own code, and the next
+return to that page faulted.
+
+For the maps files of the calling process and its threads, take the
+permissions from the tracked mappings. A host line is split where the
+tracked protection changes, with the file offset of each part, and lines
+that only a different host protection kept apart become one line again.
+Memory that is not tracked keeps the host's permissions. So do the maps
+files of other processes: their published ranges have no protections.
+---
+ .../EmulatedFiles/EmulatedFiles.cpp           | 128 +++++++++++++++++-
+ eac-tests/README.md                           |   2 +-
+ eac-tests/guest-maps/guest_maps_test.c        |  63 ++++++++-
+ 3 files changed, 188 insertions(+), 5 deletions(-)
+
+diff --git a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
+index e39f08d..e9757e2 100644
+--- a/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
++++ b/Source/Tools/LinuxEmulation/LinuxSyscalls/EmulatedFiles/EmulatedFiles.cpp
+@@ -21,9 +21,11 @@ $end_info$
+ #include <FEXCore/Core/Context.h>
+ #include <FEXCore/Core/CPUID.h>
+ #include <FEXCore/Utils/LogManager.h>
++#include <FEXCore/Utils/SignalScopeGuards.h>
+ #include <FEXCore/fextl/fmt.h>
+ #include <FEXCore/fextl/string.h>
+ #include <FEXCore/fextl/sstream.h>
++#include <FEXCore/fextl/vector.h>
+ #include <FEXHeaderUtils/Filesystem.h>
+ 
+ #include <git_version.h>
+@@ -34,8 +36,12 @@ $end_info$
+ #include <cstring>
+ #include <fcntl.h>
+ #include <filesystem>
++#include <iterator>
++#include <optional>
+ #include <ostream>
++#include <shared_mutex>
+ #include <stdio.h>
++#include <string_view>
+ #include <system_error>
+ #include <unistd.h>
+ #include <utility>
+@@ -929,6 +935,114 @@ static void AppendGuestLines(const fextl::string& In, const std::vector<FEX::HLE
+   }
+ }
+ 
++struct TrackedProtection {
++  uint64_t Start, End;
++  bool Readable, Writable, Executable;
++};
++
++// The guest's protections of this process, in address order.
++static fextl::vector<TrackedProtection> SnapshotTrackedProtections() {
++  auto ThreadObject = FEX::HLE::ThreadManager::GetCurrentThreadObject();
++  auto& Tracking = FEX::HLE::_SyscallHandler->VMATracking;
++  fextl::vector<TrackedProtection> Tracked;
++  auto lk = FEXCore::GuardSignalDeferringSectionWithFallback<std::shared_lock>(Tracking.Mutex, ThreadObject ? ThreadObject->Thread : nullptr);
++  Tracked.reserve(Tracking.VMAs.size());
++  for (const auto& [Base, VMA] : Tracking.VMAs) {
++    Tracked.push_back({Base, Base + VMA.Length, VMA.Prot.Readable, VMA.Prot.Writable, VMA.Prot.Executable});
++  }
++  return Tracked;
++}
++
++// Appends the maps lines `In` with the protections of the sorted, disjoint `Tracked` ranges instead of the host's. A
++// line is split where the tracked protection changes. Neighbors that only a different host protection kept apart become
++// one line, as the kernel would have merged them. Memory that is not tracked keeps the host's protection.
++static void AppendTrackedProtections(const fextl::string& In, const fextl::vector<TrackedProtection>& Tracked, fextl::string& Out) {
++  struct Piece {
++    uint64_t Start, End;
++    unsigned long long Offset, Inode;
++    char Perms[8], HostPerms[8], Dev[16];
++    size_t NameColumn;
++    std::string_view Name;
++  };
++  std::optional<Piece> Last;
++
++  auto Flush = [&]() {
++    if (!Last) {
++      return;
++    }
++    const size_t LineStart = Out.size();
++    fmt::format_to(std::back_inserter(Out), "{:08x}-{:08x} {} {:08x} {} {} ", Last->Start, Last->End, Last->Perms, Last->Offset, Last->Dev,
++                   Last->Inode);
++    if (!Last->Name.empty()) {
++      const size_t Size = Out.size() - LineStart;
++      Out.append(Last->NameColumn > Size ? Last->NameColumn - Size : 0, ' ');
++      Out.append(Last->Name);
++    }
++    Out.push_back('\n');
++    Last.reset();
++  };
++
++  auto Add = [&](const Piece& Next, bool SameLine) {
++    if (Last && Last->End == Next.Start && strcmp(Last->Perms, Next.Perms) == 0 && Last->Inode == Next.Inode && strcmp(Last->Dev, Next.Dev) == 0 &&
++        Last->Name == Next.Name && (Next.Inode == 0 || Last->Offset + (Last->End - Last->Start) == Next.Offset) &&
++        (SameLine || strcmp(Last->HostPerms, Next.HostPerms) != 0)) {
++      Last->End = Next.End;
++      memcpy(Last->HostPerms, Next.HostPerms, sizeof(Last->HostPerms));
++      return;
++    }
++    Flush();
++    Last = Next;
++  };
++
++  auto T = Tracked.begin();
++  for (size_t Pos = 0; Pos < In.size();) {
++    const size_t Eol = std::min(In.find('\n', Pos), In.size());
++    const size_t LinePos = Pos;
++    Pos = Eol + 1;
++
++    Piece Line {};
++    unsigned long long Start = 0, End = 0;
++    int Used = 0;
++    // sscanf measures the whole string it is given, so it gets the fixed fields of this line only (at most 87 bytes).
++    char Fields[128] {};
++    In.copy(Fields, std::min(Eol - LinePos, sizeof(Fields) - 1), LinePos);
++    if (sscanf(Fields, "%llx-%llx %7s %llx %15s %llu%n", &Start, &End, Line.HostPerms, &Line.Offset, Line.Dev, &Line.Inode, &Used) != 6 ||
++        End <= Start || strlen(Line.HostPerms) != 4) {
++      Flush();
++      Out.append(In, LinePos, Eol - LinePos);
++      Out.push_back('\n');
++      continue;
++    }
++    const size_t NamePos = In.find_first_not_of(' ', LinePos + Used);
++    if (NamePos < Eol) {
++      Line.NameColumn = NamePos - LinePos;
++      Line.Name = std::string_view {In}.substr(NamePos, Eol - NamePos);
++    }
++
++    for (uint64_t Current = Start; Current < End;) {
++      while (T != Tracked.end() && T->End <= Current) {
++        ++T;
++      }
++      Piece Next = Line;
++      Next.Start = Current;
++      Next.End = End;
++      Next.Offset += Line.Inode != 0 ? Current - Start : 0;
++      memcpy(Next.Perms, Line.HostPerms, sizeof(Next.Perms));
++      if (T != Tracked.end() && T->Start <= Current) {
++        Next.End = std::min<uint64_t>(End, T->End);
++        Next.Perms[0] = T->Readable ? 'r' : '-';
++        Next.Perms[1] = T->Writable ? 'w' : '-';
++        Next.Perms[2] = T->Executable ? 'x' : '-';
++      } else if (T != Tracked.end()) {
++        Next.End = std::min<uint64_t>(End, T->Start);
++      }
++      Add(Next, Current != Start);
++      Current = Next.End;
++    }
++  }
++  Flush();
++}
++
+ int32_t EmulatedFDManager::ProcMaps(FEXCore::Context::Context* ctx, int32_t fd, const char* pathname, int32_t flags, mode_t mode) {
+   int HostFD = ::open(pathname, O_RDONLY | O_CLOEXEC);
+   if (HostFD < 0) {
+@@ -959,9 +1073,9 @@ int32_t EmulatedFDManager::ProcMaps(FEXCore::Context::Context* ctx, int32_t fd,
+   // memory) shares the address range with the emulated process, so no address separates the two. Keep only what the
+   // target's VMATracking knows to be guest mappings: each line is clipped to the published guest ranges (the host
+   // kernel can merge a guest mapping with an adjacent FEX one into a single line).
++  const pid_t Target = ThreadGroupOf(ProcMapsPathPid(pathname));
+   std::vector<FEX::HLE::GuestMaps::Range> Guest;
+-  if (FEX::HLE::GuestMaps::Mode() == FEX::HLE::GuestMaps::FilterMode::GuestOnly &&
+-      FEX::HLE::GuestMaps::Snapshot(ThreadGroupOf(ProcMapsPathPid(pathname)), Guest)) {
++  if (FEX::HLE::GuestMaps::Mode() == FEX::HLE::GuestMaps::FilterMode::GuestOnly && FEX::HLE::GuestMaps::Snapshot(Target, Guest)) {
+     AppendGuestLines(In, Guest, Out);
+   } else {
+     // On x86-64 every user mapping of a process lies below TASK_SIZE_MAX, (1 << 47) - PAGE_SIZE (the only line above
+@@ -983,6 +1097,16 @@ int32_t EmulatedFDManager::ProcMaps(FEXCore::Context::Context* ctx, int32_t fd,
+     }
+   }
+ 
++  // The host's protection of a guest page is not always the one the guest set: pages with translated code are
++  // write-protected (SMC detection), and a page can lack the execute permission that the host refused (GuestMprotect).
++  // A program that saves the protection it reads here and restores it later must get its own.
++  if (Target == ::getpid()) {
++    fextl::string HostLines;
++    HostLines.swap(Out);
++    Out.reserve(HostLines.size());
++    AppendTrackedProtections(HostLines, SnapshotTrackedProtections(), Out);
++  }
++
+   int NewFD = GenTmpFD(pathname, flags);
+   if (NewFD < 0) {
+     LogMan::Msg::EFmt("ProcMaps: memfd_create failed: {}", errno);
+diff --git a/eac-tests/README.md b/eac-tests/README.md
+index b932fc4..654e9eb 100644
+--- a/eac-tests/README.md
++++ b/eac-tests/README.md
+@@ -66,7 +66,7 @@ eac-tests/<name>/build.sh native [output]    # where supported: built with the h
+ | `insn-straddle` | An instruction fetch fault at a page boundary: an instruction that starts on an executable page and ends on a PROT_NONE or PROT_READ page faults at the boundary with RIP at the instruction; a jump into the page faults at its target. | #30 |
+ | `decode-race` | A page that code only branches to is switched between PROT_NONE and executable while another thread calls that code: no thread faults and the process never stalls (FEX's decoder reads ahead into such a page; a fault there used to reach the program and leave the code-invalidation lock held). | #34 |
+ | `proc-maps` | `/proc/self/maps` lists only x86-64 process mappings: everything below `TASK_SIZE_MAX` except `[vsyscall]`, every file-backed ELF mapping x86-64. | 0033 |
+-| `guest-maps` | `/proc/self/maps`, `/proc/self/task/<tid>/maps`, `/proc/<child>/maps` and `/proc/<child>/task/<child>/maps` list exactly what the program mapped (on any host VA size): no AArch64/FEX/host-loader/host-vdso line, no unnamed host memory; an anonymous, a file and a memfd mapping appear with exact range, permissions and offset and go away after munmap; a child's post-fork mmap/munmap shows in its maps; the same after an exec of itself. Run also with `FEX_PROCMAPSFILTER=2` (guest ranges on a 48-bit host). | guest maps |
++| `guest-maps` | `/proc/self/maps`, `/proc/self/task/<tid>/maps`, `/proc/<child>/maps` and `/proc/<child>/task/<child>/maps` list exactly what the program mapped (on any host VA size): no AArch64/FEX/host-loader/host-vdso line, no unnamed host memory; an anonymous, a file and a memfd mapping appear with exact range, permissions and offset and go away after munmap; the listed permissions are the ones the program set, split at the right pages, also for a written file mapping made executable and for a writable code page that ran; a child's post-fork mmap/munmap shows in its maps; the same after an exec of itself. Run also with `FEX_PROCMAPSFILTER=2` (guest ranges on a 48-bit host). | guest maps |
+ | `lib-neighbors` | Pages that `/proc/self/maps` lists as free within 64 MiB of a library can be mapped with `MAP_FIXED_NOREPLACE`, after 16 threads ran fresh code between the library loads; a hook trampoline (memfd, `PROT_READ \| PROT_EXEC`, `MAP_SHARED`, the 64 KiB stride of a launcher) finds a free page within 64 probes of each library and runs. Below 48-bit host VA FEX's JIT, lookup caches, allocator spans and glibc's thread stacks used to sit there, unlisted. | allocator below 48 bits |
+ | `rootfs-tmp` | Creating and modifying calls in `/tmp` when only the RootFS has `/tmp` (Android): mkdir, open with `O_CREAT`, openat with an absolute path, rename, link, symlink/readlink, bind/connect/accept of a unix socket path, mknod of a FIFO, `O_TMPFILE`, chdir + getcwd + a relative open, unlink/unlinkat/rmdir. | RootFS-only directories |
+ | `smc-remote-write` | A code page the guest made RWX (and executed from again) can be written by another process with `process_vm_writev` (Wine's `NtWriteVirtualMemory`), and the new code runs. | 0035 |
+diff --git a/eac-tests/guest-maps/guest_maps_test.c b/eac-tests/guest-maps/guest_maps_test.c
+index 3061be8..50943c5 100644
+--- a/eac-tests/guest-maps/guest_maps_test.c
++++ b/eac-tests/guest-maps/guest_maps_test.c
+@@ -27,7 +27,11 @@
+ //   3. fork: after the fork the child unmaps a mapping it inherited and makes a new one; the parent reads
+ //      /proc/<child>/maps and /proc/<child>/task/<child>/maps: the rules above against the child's mappings, the new
+ //      mapping is listed exactly, the unmapped one is gone;
+-//   4. the program execs itself once (/proc/self/exe --after-exec) and repeats 1 and the anonymous part of 2.
++//   4. protections: a written private file mapping made r-xp is listed r-xp (Android's SELinux policy refuses the host
++//      that permission), rwxp on its middle page splits it into three lines with the right offsets, the middle page
++//      stays rwxp after code ran from it (FEX write-protects the host page), and back to r-xp it is one line again; the
++//      same rwxp check on an anonymous page;
++//   5. the program execs itself once (/proc/self/exe --after-exec) and repeats 1 and the anonymous part of 2.
+ //
+ // Expected: PASS under FEX with the guest-range filter (FEX_PROCMAPSFILTER=1 on a host below 48-bit VA, or 2 anywhere)
+ // and with the 2^47 cutoff on a 48-bit host; FAIL under the cutoff on a 39-bit host. Natively on x86-64 Linux it should
+@@ -55,7 +59,7 @@ enum {
+   SYS_pipe = 22, SYS_getpid = 39, SYS_fork = 57, SYS_execve = 59, SYS_exit = 60, SYS_wait4 = 61, SYS_kill = 62,
+   SYS_ftruncate = 77, SYS_unlink = 87, SYS_gettid = 186, SYS_exit_group = 231, SYS_memfd_create = 319,
+ };
+-enum { PROT_NONE = 0, PROT_READ = 1, PROT_WRITE = 2, MAP_SHARED = 1, MAP_PRIVATE = 2, MAP_ANON = 0x20, SIGKILL = 9 };
++enum { PROT_NONE = 0, PROT_READ = 1, PROT_WRITE = 2, PROT_EXEC = 4, MAP_SHARED = 1, MAP_PRIVATE = 2, MAP_ANON = 0x20, SIGKILL = 9 };
+ enum { AT_PHDR = 3, AT_PHNUM = 5, AT_SYSINFO_EHDR = 33 };
+ #define PAGE 4096UL
+ 
+@@ -348,6 +352,60 @@ static void self_checks(int with_files) {
+   if (mfd >= 0) sc1(SYS_close, mfd);
+ }
+ 
++static void put_code(u64 at, int value) {
++  volatile unsigned char* p = (volatile unsigned char*)at;
++  p[0] = 0xb8; p[1] = value; p[2] = p[3] = p[4] = 0; p[5] = 0xc3; // mov eax, value; ret
++}
++
++static void protection_checks(void) {
++  phase = "protections: ";
++  char path[300]; char t[24]; path[0] = 0; cat(path, tmpdir); cat(path, "/guest-maps-prot-"); dec(t, sc1(SYS_getpid, 0)); cat(path, t);
++  char name[64] = "/guest-maps-prot-"; cat(name, t);
++  i64 fd = sc3(SYS_open, path, 0102 /* O_RDWR|O_CREAT */ | 01000 /* O_TRUNC */, 0600);
++  static char page[PAGE];
++  for (int i = 0; fd >= 0 && i < 4; i++) sc3(SYS_write, fd, page, PAGE);
++  u64 f = fd >= 0 ? (u64)sc6(SYS_mmap, 0, 3 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, PAGE) : (u64)-1;
++  check(f < (u64)-4096, "file mapping created");
++  if (f < (u64)-4096) {
++    know(f, f + 3 * PAGE, "test mapping");
++    for (int i = 0; i < 3; i++) put_code(f + i * PAGE, i + 1);
++    check(sc3(SYS_mprotect, f, 3 * PAGE, PROT_READ | PROT_EXEC) == 0, "mprotect r-x");
++    read_file("/proc/self/maps", maps, sizeof maps);
++    check_mapping(maps, "written file mapping made r-x", f, f + 3 * PAGE, "r-xp", PAGE, name);
++    check(((int (*)(void))(f + PAGE))() == 2, "its code runs");
++
++    check(sc3(SYS_mprotect, f + PAGE, PAGE, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "mprotect rwx on the middle page");
++    for (int ran = 0; ran < 2; ran++) {
++      phase = ran ? "protections, after code ran: " : "protections: ";
++      read_file("/proc/self/maps", maps, sizeof maps);
++      check_mapping(maps, "page before the rwx page", f, f + PAGE, "r-xp", PAGE, name);
++      check_mapping(maps, "rwx page", f + PAGE, f + 2 * PAGE, "rwxp", 2 * PAGE, name);
++      check_mapping(maps, "page after the rwx page", f + 2 * PAGE, f + 3 * PAGE, "r-xp", 3 * PAGE, name);
++      if (!ran) { put_code(f + PAGE, 7); check(((int (*)(void))(f + PAGE))() == 7, "new code on the rwx page runs"); }
++    }
++    phase = "protections: ";
++    check(sc3(SYS_mprotect, f + PAGE, PAGE, PROT_READ | PROT_EXEC) == 0, "mprotect r-x on the middle page");
++    read_file("/proc/self/maps", maps, sizeof maps);
++    check_mapping(maps, "file mapping back to r-x", f, f + 3 * PAGE, "r-xp", PAGE, name);
++    check(((int (*)(void))(f + PAGE))() == 7, "its code still runs");
++    sc2(SYS_munmap, f, 3 * PAGE); forget(f);
++  }
++  if (fd >= 0) sc1(SYS_close, fd);
++  sc1(SYS_unlink, path);
++
++  u64 a = guarded_rw(1);
++  check(a != 0, "anonymous mapping created");
++  if (a) {
++    check(sc3(SYS_mprotect, a + PAGE, PAGE, PROT_READ | PROT_WRITE | PROT_EXEC) == 0, "mprotect rwx on the anonymous page");
++    put_code(a + PAGE, 9);
++    check(((int (*)(void))(a + PAGE))() == 9, "code on the anonymous page runs");
++    read_file("/proc/self/maps", maps, sizeof maps);
++    check_mapping(maps, "anonymous rwx page after code ran", a + PAGE, a + 2 * PAGE, "rwxp", 0, 0);
++    sc2(SYS_munmap, a, 3 * PAGE); forget(a);
++  }
++  phase = "";
++}
++
+ static void fork_checks(void) {
+   phase = "fork: ";
+   u64 inherited = guarded_rw(1);
+@@ -412,6 +470,7 @@ __attribute__((used)) void entry_c(u64* sp) {
+   out("guest_maps_test: /proc/<pid>/maps lists exactly the emulated process's own mappings\n");
+   out("    vdso "); out_hex(vdso_base); out(" +"); out_hex(vdso_len); out(", brk "); out_hex(brk0); out("\n");
+   self_checks(1);
++  protection_checks();
+   fork_checks();
+   phase = "";
+   char n[24]; dec(n, failures);
+-- 
+2.43.0
+

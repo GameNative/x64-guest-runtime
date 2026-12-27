@@ -1,0 +1,53 @@
+From 7bad92bc27817442b9c1d198f834757d9820976a Mon Sep 17 00:00:00 2001
+From: Utkarsh Dalal <dalal.utkarsh@gmail.com>
+Date: Sun, 27 Dec 2026 20:10:00 +0530
+Subject: [PATCH] Core: do not validate the code of an instruction with no
+ bytes
+
+On a page with self-modifying code each instruction is preceded by a
+check of its bytes. An instruction on a page without execute permission
+has size 0. For that size ValidateCode computed no checksum and compared
+a stale register, so the check failed, the block was dropped and
+translated again without end, and the guest never got its SIGSEGV.
+
+Emit no check for an instruction of size 0, so that the block reaches
+the exception. ValidateCode with length 0 now reports unchanged code.
+---
+ FEXCore/Source/Interface/Core/Core.cpp          | 4 +++-
+ FEXCore/Source/Interface/Core/JIT/BranchOps.cpp | 5 +++++
+ 2 files changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/FEXCore/Source/Interface/Core/Core.cpp b/FEXCore/Source/Interface/Core/Core.cpp
+index ae3acae..c6fb322 100644
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -655,7 +655,9 @@ ContextImpl::GenerateIR(FEXCore::Core::InternalThreadState* Thread, uint64_t Gue
+           Thread->OpDispatcher->_GuestOpcode(InstAddress - GuestRIP);
+         }
+ 
+-        if (Config.SMCChecks == FEXCore::Config::CONFIG_SMC_FULL || Block.ForceFullSMCDetection || SyscallHandler->IsSMCHotPage(InstAddress)) {
++        // An instruction that could not be fetched or decoded has size 0: there are no bytes to validate.
++        if (DecodedInfo->InstSize != 0 && (Config.SMCChecks == FEXCore::Config::CONFIG_SMC_FULL || Block.ForceFullSMCDetection ||
++                                           SyscallHandler->IsSMCHotPage(InstAddress))) {
+           auto ExistingCodePtr = reinterpret_cast<uint8_t*>(Block.Entry + BlockInstructionsLength);
+           auto InstAddressReg = Thread->OpDispatcher->_EntrypointOffset(GPRSize, InstAddress - GuestRIP);
+ 
+diff --git a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+index c418630..ac6e0a3 100644
+--- a/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp
+@@ -348,6 +348,11 @@ DEF_OP(ValidateCode) {
+   const auto Dst = GetReg(Node);
+   const auto CRC32Reg = GetReg(Op->crc);
+ 
++  if (len == 0) {
++    LoadConstant(ARMEmitter::Size::i32Bit, Dst, 0);
++    return;
++  }
++
+   // Changes to TMP1
+   auto WorkingReg = ARMEmitter::XReg::zr;
+   auto BaseReg = TMP2;
+-- 
+2.43.0
+
